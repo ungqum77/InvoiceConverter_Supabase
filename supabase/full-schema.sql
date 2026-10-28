@@ -27,7 +27,7 @@ create table if not exists public.tiers (
 insert into public.tiers (id, name, max_products, max_templates, max_crm_count) values
   ('free',   '무료 회원', 2,    1,    20),
   ('silver', '실버 회원', 8,    3,    300),
-  ('gold',   '골드 회원', 100,  50,   999999),
+  ('gold',   '골드 회원', 1000, 50,   999999),
   ('admin',  '관리자',    9999, 9999, 999999)
 on conflict (id) do nothing;
 

@@ -305,7 +305,7 @@ const mapTemplateFromDB = (data: any): InvoiceTemplate => ({
 export const DEFAULT_TIERS: Record<string, Tier> = {
   free: { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1, max_crm_count: 20 },
   silver: { id: 'silver', name: '실버 회원', max_products: 8, max_templates: 3, max_crm_count: 300 },
-  gold: { id: 'gold', name: '골드 회원', max_products: 100, max_templates: 50, max_crm_count: 999999 },
+  gold: { id: 'gold', name: '골드 회원', max_products: 1000, max_templates: 50, max_crm_count: 999999 },
   admin: { id: 'admin', name: '관리자', max_products: 9999, max_templates: 9999, max_crm_count: 999999 },
 };
 
