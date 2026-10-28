@@ -425,7 +425,7 @@ export const InvoiceConverter: React.FC = () => {
     tpl: InvoiceTemplate,
   ): { rowData: any[]; orders: MatchedOrder[] }[] => {
     const isProductCol = (h: string) =>
-      (mapping.productName && h === mapping.productName) || PRODUCT_NAME_HEADERS.some(ph => h.includes(ph));
+      (mapping.productName && h === mapping.productName) || PRODUCT_NAME_HEADERS.some(ph => String(h ?? '').includes(ph));
     const isQtyCol = (h: string) => {
       const n = normalizeHeader(h);
       return !!n && QUANTITY_HEADERS.some(q => n === normalizeHeader(q));
@@ -533,7 +533,7 @@ export const InvoiceConverter: React.FC = () => {
       no++;
       const head = r.orders[0];
       const productColIndex = tpl.headers.findIndex(h =>
-        (mapping.productName && h === mapping.productName) || PRODUCT_NAME_HEADERS.some(ph => h.includes(ph)));
+        (mapping.productName && h === mapping.productName) || PRODUCT_NAME_HEADERS.some(ph => String(h ?? '').includes(ph)));
       const mergedName = productColIndex >= 0 ? String(r.rowData[productColIndex] ?? '') : '';
 
       r.orders.forEach((o, i) => {

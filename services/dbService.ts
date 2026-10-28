@@ -289,11 +289,14 @@ export const applyGroupToProducts = async (group: ProductGroup): Promise<number>
   return (data || []).length;
 };
 
+// 양식의 빈 열 제목은 null 로 저장돼 있을 수 있다. 문자열 연산이 깨지지 않도록 '' 로 바꾼다.
+const toHeaderList = (v: any): string[] => Array.isArray(v) ? v.map(h => String(h ?? '')) : v;
+
 const mapTemplateFromDB = (data: any): InvoiceTemplate => ({
   id: data.id,
   name: data.name,
-  headers: data.headers,
-  outputHeaders: data.output_headers || data.headers, 
+  headers: toHeaderList(data.headers),
+  outputHeaders: toHeaderList(data.output_headers || data.headers),
   headerAliases: Array.isArray(data.header_aliases) ? data.header_aliases : undefined,
   user_id: data.user_id,
 });
