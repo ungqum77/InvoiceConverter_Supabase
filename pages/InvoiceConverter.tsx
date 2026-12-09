@@ -8,6 +8,7 @@ import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSales
 import { InvoiceRow, MatchedOrder, Product, ColumnMapping, SalesRecord, Supplier, InvoiceTemplate } from '../types';
 import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, normalizeHeader, normalizeAddress, normalizePhone } from '../services/headerMatch';
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
+import { summarizeProjects, PROJECT_LABEL } from '../services/project';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -103,6 +104,8 @@ export const InvoiceConverter: React.FC = () => {
     silver_subscription_url: '', gold_subscription_url: '', youtube_tutorial_template: '', youtube_tutorial_product: '', youtube_tutorial_convert: '',
     price_silver_original: '', price_silver_sale: '', price_gold_original: '', price_gold_sale: '',
   });
+  /** 이 발주서의 프로젝트(키토/다온)와 미분류 SKU */
+  const [projectInfo, setProjectInfo] = useState<ReturnType<typeof summarizeProjects> | null>(null);
   const [financialSummary, setFinancialSummary] = useState<Record<string, SupplierSettlement>>({});
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [saveToCrm, setSaveToCrm] = useState(true);
@@ -238,6 +241,17 @@ export const InvoiceConverter: React.FC = () => {
 
   const processMatching = async () => {
     if (!mapping.sku || !mapping.productName || !mapping.orderer || !mapping.receiver) return;
+    // 한 파일에 키토와 다온이 섞이면 정산이 어느 쪽인지 정할 수 없다 → 처리하지 않는다
+    const info = summarizeProjects(rawRows.map(r => r[mapping.sku]));
+    if (info.mixed) {
+      alert(`이 발주서에 키토 SKU ${info.kito}줄과 다온 SKU ${info.daon}줄이 섞여 있습니다.
+
+` +
+        `한 파일에는 한 프로젝트만 넣어 주세요. 처리하지 않았습니다.
+(SKU 열: ${mapping.sku})`);
+      return;
+    }
+    setProjectInfo(info);
     setIsProcessing(true);
     try {
         const products = dbProducts.length > 0 ? dbProducts : await fetchProducts();
@@ -883,6 +897,11 @@ export const InvoiceConverter: React.FC = () => {
                       ? <CheckCircle2 size={24} className="text-green-600 mb-2" />
                       : <AlertCircle size={24} className="text-red-500 mb-2" />}
                     <h3 className="text-lg font-bold">{matchedData.filter(d => d.status === 'matched').length > 0 ? '변환 완료' : '변환된 건이 없습니다'}</h3>
+                    {projectInfo && (
+                      <span className="mb-1 px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-bold">
+                        {PROJECT_LABEL[projectInfo.project]} 발주서
+                      </span>
+                    )}
                     <p className="text-xs text-slate-500">총 {matchedData.length}건 중 <b className="text-slate-700">{matchedData.filter(d => d.status === 'matched').length}건</b> 변환 성공{unmatchedInfo.count > 0 && <span className="text-red-500"> · {unmatchedInfo.count}건 실패</span>}</p>
                 </div>
                 {unmatchedInfo.count > 0 && (
@@ -904,6 +923,16 @@ export const InvoiceConverter: React.FC = () => {
                       {unmatchedInfo.skus.length > 30 && (
                         <div className="text-[10px] text-slate-400 pt-1">…외 {unmatchedInfo.skus.length - 30}종</div>
                       )}
+                    </div>
+                  </div>
+                )}
+                {projectInfo && projectInfo.unknown.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-6 text-[11px] text-amber-900">
+                    <b>키토·다온 어느 쪽도 아닌 SKU {projectInfo.unknown.length}종</b> (미분류 — 추측해서 넣지 않습니다)
+                    <div className="mt-2 bg-white rounded border border-amber-100 p-2 max-h-32 overflow-y-auto font-mono">
+                      {projectInfo.unknown.slice(0, 30).map(([sku, n]) => (
+                        <div key={sku} className="flex justify-between py-0.5"><span className="truncate">{sku}</span><span className="text-slate-400 ml-2">{n}건</span></div>
+                      ))}
                     </div>
                   </div>
                 )}

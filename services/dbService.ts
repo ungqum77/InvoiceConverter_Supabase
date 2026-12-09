@@ -1,5 +1,6 @@
 
 import { supabase } from './supabase';
+import type { SupplierHistoryEntry } from './project';
 import { Product, InvoiceTemplate, UserProfile, Tier, ActivityLog, SalesRecord, AppSettings, AnalyticsEvent, BlogPost, UserGuide, Supplier, ProductGroup } from '../types';
 
 export type { AppSettings };
@@ -24,6 +25,12 @@ const mapProductFromDB = (data: any): Product => ({
   marketFeeRate: data.market_fee_rate || 0,
   vatType: data.vat_type === 'exempt' ? 'exempt' : 'taxable',
   bundleShipping: data.bundle_shipping === true,
+  spec: data.spec ?? undefined,
+  category: data.category ?? undefined,
+  counterpartSku: data.counterpart_sku ?? undefined,
+  note: data.note ?? undefined,
+  coopGroup: data.coop_group ?? undefined,
+  ramenPacks: data.ramen_packs == null ? undefined : Number(data.ramen_packs),
 });
 
 const mapSupplierFromDB = (data: any): Supplier => ({
@@ -69,12 +76,13 @@ export interface SchemaSupport {
   templateAliases: boolean; // invoice_templates.header_aliases
   productBundle: boolean;   // products.bundle_shipping
   productGroups: boolean;   // product_groups 테이블 + products.group_id
+  productMeta: boolean;     // products.spec 등 단가표 항목 + product_supplier_history
 }
 
 /** 마이그레이션 실행 전 기본값. 새 필드는 전부 꺼진 상태로 시작한다. */
 export const NO_SCHEMA_SUPPORT: SchemaSupport = {
   suppliers: false, productVat: false, salesVat: false,
-  templateAliases: false, productBundle: false, productGroups: false,
+  templateAliases: false, productBundle: false, productGroups: false, productMeta: false,
 };
 
 let schemaCache: SchemaSupport | null = null;
@@ -91,15 +99,16 @@ export const getSchemaSupport = async (force = false): Promise<SchemaSupport> =>
       return !error;
     } catch (e) { return false; }
   };
-  const [suppliers, productVat, salesVat, templateAliases, productBundle, productGroups] = await Promise.all([
+  const [suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta] = await Promise.all([
     (async () => (await probe('suppliers', 'id')) && (await probe('products', 'supplier_id')))(),
     probe('products', 'vat_type'),
     probe('sales_records', 'total_vat_amount'),
     probe('invoice_templates', 'header_aliases'),
     probe('products', 'bundle_shipping'),
     (async () => (await probe('product_groups', 'id')) && (await probe('products', 'group_id')))(),
+    (async () => (await probe('products', 'spec')) && (await probe('product_supplier_history', 'id')))(),
   ]);
-  schemaCache = { suppliers, productVat, salesVat, templateAliases, productBundle, productGroups };
+  schemaCache = { suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta };
   return schemaCache;
 };
 
@@ -472,6 +481,19 @@ export const fetchProducts = async (): Promise<Product[]> => {
   return [];
 };
 // Fix errors by correctly mapping product properties from camelCase to snake_case for Supabase insert
+/** 단가표 항목. 넘겨준 것만 담고, 빈 문자열은 null 로 저장한다. */
+const META_COLUMNS: [keyof Product, string][] = [
+  ['spec', 'spec'], ['category', 'category'], ['counterpartSku', 'counterpart_sku'],
+  ['note', 'note'], ['coopGroup', 'coop_group'], ['ramenPacks', 'ramen_packs'],
+];
+const metaPayload = (p: Partial<Product>) => {
+  const out: any = {};
+  META_COLUMNS.forEach(([k, col]) => {
+    if (p[k] !== undefined) out[col] = p[k] === '' ? null : p[k];
+  });
+  return out;
+};
+
 /** 새 컬럼(supplier_id, vat_type)은 마이그레이션이 적용된 경우에만 payload에 포함한다. */
 const productPayload = (p: Partial<Product>, schema: SchemaSupport) => {
   const payload: any = {
@@ -491,6 +513,7 @@ const productPayload = (p: Partial<Product>, schema: SchemaSupport) => {
   if (schema.productVat) payload.vat_type = p.vatType || 'taxable';
   if (schema.productBundle) payload.bundle_shipping = p.bundleShipping === true;
   if (schema.productGroups) payload.group_id = p.groupId || null;
+  if (schema.productMeta) Object.assign(payload, metaPayload(p));
   return payload;
 };
 
@@ -532,12 +555,45 @@ export const updateProduct = async (id: string, product: Partial<Product>): Prom
     if (schema.productVat && product.vatType !== undefined) updates.vat_type = product.vatType;
     if (schema.productBundle && product.bundleShipping !== undefined) updates.bundle_shipping = product.bundleShipping;
     if (schema.productGroups && product.groupId !== undefined) updates.group_id = product.groupId || null;
+    if (schema.productMeta) Object.assign(updates, metaPayload(product));
     const { data, error } = await supabase.from('products').update(updates).eq('id', id).select().single();
     if (error) throw error;
     return mapProductFromDB(data);
 };
 export const deleteProduct = async (id: string): Promise<void> => {
   if (supabase) await supabase.from('products').delete().eq('id', id);
+};
+
+/* ----------------------------- 공급처 이력 ----------------------------- */
+
+const mapHistoryFromDB = (d: any): SupplierHistoryEntry => ({
+  id: d.id, sku: d.sku, supplierName: d.supplier_name,
+  supplierId: d.supplier_id || undefined,
+  effectiveFrom: d.effective_from,
+});
+
+export const fetchSupplierHistory = async (): Promise<SupplierHistoryEntry[]> => {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('product_supplier_history')
+    .select('*').order('sku').order('effective_from');
+  if (error) throw error;
+  return (data || []).map(mapHistoryFromDB);
+};
+
+export const saveSupplierHistory = async (h: SupplierHistoryEntry): Promise<SupplierHistoryEntry> => {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('인증이 만료되었습니다.');
+  const { data, error } = await supabase.from('product_supplier_history').upsert({
+    user_id: user.id, sku: h.sku, supplier_name: h.supplierName, supplier_id: h.supplierId || null,
+    effective_from: h.effectiveFrom,
+  }, { onConflict: 'user_id,sku,effective_from' }).select().single();
+  if (error) throw error;
+  return mapHistoryFromDB(data);
+};
+
+export const deleteSupplierHistory = async (id: string): Promise<void> => {
+  const { error } = await supabase.from('product_supplier_history').delete().eq('id', id);
+  if (error) throw error;
 };
 
 export interface SalesSaveResult {
@@ -608,42 +664,51 @@ export const saveSalesRecords = async (input: Omit<SalesRecord, 'id' | 'created_
     // 배치 안의 키 충돌부터 없앤다. 안 하면 유니크 인덱스에 걸려 전부 실패한다.
     const { merged: records, mergedCount } = mergeDuplicateRecords(input);
 
+    const inputOrderIds = Array.from(new Set(records.map(r => r.order_id).filter(Boolean) as string[]));
+    let newRecords = records;
+    const skipped: any[] = [];
+
+    if (inputOrderIds.length > 0) {
+        // 기존에 등록된 주문들 중 주문번호가 겹치는 것을 미리 가져옴.
+        // 한 번에 조회하면 URL 이 너무 길어지고, 응답도 최대 1000행에서 잘려
+        // 뒤쪽 중복을 놓친 채 insert 하다 유니크 인덱스에 걸린다. 나눠서 끝까지 가져온다.
+        const existingKeys = new Set<string>();
+        const CHUNK = 200, PAGE = 1000;
+        for (let i = 0; i < inputOrderIds.length; i += CHUNK) {
+            const ids = inputOrderIds.slice(i, i + CHUNK);
+            for (let from = 0; ; from += PAGE) {
+                const { data, error: fetchError } = await supabase.from('sales_records')
+                    .select('order_id, supplier_name, product_name')
+                    .in('order_id', ids).eq('user_id', user.id)
+                    .order('id').range(from, from + PAGE - 1);
+                if (fetchError) throw fetchError;
+                (data || []).forEach((e: any) => existingKeys.add(`${e.order_id}|${e.supplier_name}|${e.product_name}`));
+                if (!data || data.length < PAGE) break;
+            }
+        }
+
+        if (existingKeys.size > 0) {
+            newRecords = [];
+            for (const rec of records) {
+                // 중복 체크: 주문번호 + 발주처 + 제품명 세 가지가 모두 같으면 중복으로 간주
+                if (existingKeys.has(`${rec.order_id}|${rec.supplier_name}|${rec.product_name}`)) skipped.push(rec);
+                else newRecords.push(rec);
+            }
+        }
+    }
+
+    // 한도는 이미 저장된 중복을 뺀, 실제로 새로 들어갈 건수로 따진다.
     const profile = await getUserProfile(user.id);
     const tierLimit = profile?.tier?.max_crm_count ?? DEFAULT_TIERS[profile?.tier_id || 'free'].max_crm_count ?? 20;
     const effectiveLimit = tierLimit > 100000 ? 999999 : tierLimit;
 
     const { count: currentCount, error: countError } = await supabase.from('sales_records').select('*', { count: 'exact', head: true }).eq('user_id', user.id);
     if (countError) throw countError;
-    
-    const incomingCount = records.length;
-    const projectedCount = (currentCount || 0) + incomingCount;
+
+    const projectedCount = (currentCount || 0) + newRecords.length;
 
     if (projectedCount > effectiveLimit) {
         return { success: false, savedCount: 0, skippedCount: 0, skippedItems: [], error: 'LIMIT_REACHED', countToDelete: projectedCount - effectiveLimit };
-    }
-
-    const inputOrderIds = records.map(r => r.order_id).filter(Boolean) as string[];
-    let newRecords = records;
-    const skipped: any[] = [];
-
-    if (inputOrderIds.length > 0) {
-        // 기존에 등록된 주문들 중 주문번호가 겹치는 것을 미리 가져옴
-        const { data: existingData, error: fetchError } = await supabase.from('sales_records').select('order_id, supplier_name, product_name').in('order_id', inputOrderIds).eq('user_id', user.id);
-        if (fetchError) throw fetchError;
-
-        if (existingData && existingData.length > 0) {
-            newRecords = [];
-            for (const rec of records) {
-                // 중복 체크: 주문번호 + 발주처 + 제품명 세 가지가 모두 같으면 중복으로 간주
-                const isDuplicate = existingData.some((existing: any) => 
-                    existing.order_id === rec.order_id && 
-                    existing.supplier_name === rec.supplier_name &&
-                    existing.product_name === rec.product_name
-                );
-                if (isDuplicate) skipped.push(rec);
-                else newRecords.push(rec);
-            }
-        }
     }
 
     if (newRecords.length > 0) {

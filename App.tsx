@@ -1,12 +1,13 @@
 
 import React, { ErrorInfo, ReactNode, useEffect } from 'react';
-import { HashRouter, Routes, Route } from 'react-router-dom';
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { Home } from './pages/Home';
 import { ProductManagement } from './pages/ProductManagement';
 import { InvoiceConverter } from './pages/InvoiceConverter';
 import { SalesCRM } from './pages/SalesCRM';
+import { PriceTable } from './pages/PriceTable';
 import { Auth } from './pages/Auth';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { InvoiceMatcher } from './pages/InvoiceMatcher';
@@ -126,6 +127,25 @@ const AnalyticsTracker: React.FC<{children: React.ReactNode}> = ({children}) => 
     return <>{children}</>;
 };
 
+/**
+ * 혼자 쓰는 사이트: 업무 화면은 관리자 계정만 연다.
+ * 실제 차단은 DB 접근 규칙(RLS)이 하고, 여기서는 다른 계정에 빈 화면 대신 안내를 보여 준다.
+ */
+const AdminOnly: React.FC<{ children: ReactNode }> = ({ children }) => {
+    const { user, isAdmin, loading, signOut } = useAuth();
+    if (loading) return null;
+    if (!user) return <Navigate to="/auth" replace />;
+    if (!isAdmin) return (
+        <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-4">
+            <AlertTriangle size={48} className="text-red-500 mb-4" />
+            <h2 className="text-2xl font-bold text-slate-900">관리자 전용입니다</h2>
+            <p className="text-slate-500 mb-6">{user.email} 계정은 사용할 수 없습니다.</p>
+            <button onClick={signOut} className="px-5 py-2.5 bg-primary text-white rounded-xl text-sm font-bold">로그아웃</button>
+        </div>
+    );
+    return <>{children}</>;
+};
+
 const App: React.FC = () => {
   return (
     <ErrorBoundary>
@@ -138,9 +158,10 @@ const App: React.FC = () => {
                     <Routes>
                     <Route path="/" element={<Home />} />
                     <Route path="/auth" element={<Auth />} />
-                    <Route path="/products" element={<ProductManagement />} />
-                    <Route path="/convert" element={<InvoiceConverter />} />
-                    <Route path="/crm" element={<SalesCRM />} />
+                    <Route path="/products" element={<AdminOnly><ProductManagement /></AdminOnly>} />
+                    <Route path="/convert" element={<AdminOnly><InvoiceConverter /></AdminOnly>} />
+                    <Route path="/crm" element={<AdminOnly><SalesCRM /></AdminOnly>} />
+                    <Route path="/prices" element={<AdminOnly><PriceTable /></AdminOnly>} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/admin/match" element={<InvoiceMatcher />} />
                     <Route path="/blog" element={<BlogList />} />

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle } from 'lucide-react';
+import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle, Table2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './Button';
 
@@ -77,6 +77,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/crm" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/crm')} border`}>
                   <TrendingUp size={18} /> 매출 CRM
+                </Link>
+                <Link to="/prices" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/prices')} border`}>
+                  <Table2 size={18} /> 단가표
                 </Link>
               </>
             )}
@@ -166,6 +169,9 @@ export const Navbar: React.FC = () => {
                 <Link to="/crm" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
                   <TrendingUp size={20} className="text-slate-400"/> 매출 CRM
                 </Link>
+                <Link to="/prices" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
+                  <Table2 size={20} className="text-slate-400"/> 단가표
+                </Link>
               </>
             )}
 
@@ -181,7 +187,7 @@ export const Navbar: React.FC = () => {
             {!user && (
               <div className="pt-4 mt-4 border-t border-slate-100">
                 <Link to="/auth" onClick={closeMobileMenu} className="flex items-center justify-center gap-2 w-full p-4 bg-primary text-white rounded-xl font-bold shadow-lg shadow-primary/20 hover:bg-primary-hover transition-all">
-                  <LogIn size={20} /> 로그인 / 회원가입
+                  <LogIn size={20} /> 로그인
                 </Link>
               </div>
             )}

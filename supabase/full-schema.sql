@@ -250,26 +250,26 @@ drop policy if exists "profiles_admin_all" on public.profiles;
 create policy "profiles_admin_all" on public.profiles
   for all using (public.is_admin()) with check (public.is_admin());
 
--- 발주처 / 송장양식 / 제품 / 매출기록: 본인 데이터만
+-- 발주처 / 송장양식 / 제품 / 매출기록: 본인 데이터 + 관리자만 (혼자 쓰는 사이트)
 alter table public.suppliers enable row level security;
 drop policy if exists "suppliers_own_all" on public.suppliers;
 create policy "suppliers_own_all" on public.suppliers for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  using (auth.uid() = user_id and public.is_admin()) with check (auth.uid() = user_id and public.is_admin());
 
 alter table public.invoice_templates enable row level security;
 drop policy if exists "invoice_templates_own_all" on public.invoice_templates;
 create policy "invoice_templates_own_all" on public.invoice_templates for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  using (auth.uid() = user_id and public.is_admin()) with check (auth.uid() = user_id and public.is_admin());
 
 alter table public.products enable row level security;
 drop policy if exists "products_own_all" on public.products;
 create policy "products_own_all" on public.products for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  using (auth.uid() = user_id and public.is_admin()) with check (auth.uid() = user_id and public.is_admin());
 
 alter table public.sales_records enable row level security;
 drop policy if exists "sales_records_own_all" on public.sales_records;
 create policy "sales_records_own_all" on public.sales_records for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  using (auth.uid() = user_id and public.is_admin()) with check (auth.uid() = user_id and public.is_admin());
 
 -- 앱 설정: 누구나 읽기, 관리자만 수정
 alter table public.app_settings enable row level security;
@@ -325,7 +325,7 @@ create policy "content_images_public_read" on storage.objects
 
 drop policy if exists "content_images_auth_upload" on storage.objects;
 create policy "content_images_auth_upload" on storage.objects
-  for insert to authenticated with check (bucket_id = 'content-images');
+  for insert to authenticated with check (bucket_id = 'content-images' and public.is_admin());
 
 
 -- ============================================================================
@@ -383,10 +383,63 @@ create unique index if not exists product_groups_user_name_key on public.product
 alter table public.product_groups enable row level security;
 drop policy if exists "product_groups_own_all" on public.product_groups;
 create policy "product_groups_own_all" on public.product_groups for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+  using (auth.uid() = user_id and public.is_admin()) with check (auth.uid() = user_id and public.is_admin());
 
 -- 제품이 어느 그룹에서 왔는지. 그룹을 지워도 제품은 값을 그대로 들고 남는다.
 alter table public.products
   add column if not exists group_id uuid references public.product_groups(id) on delete set null;
 
 create index if not exists products_group_id_idx on public.products (group_id);
+
+-- ── 단가표 항목 + 공급처 이력 (migration-stage1-pricetable.sql 와 같음) ──────────
+-- 1. 단가표에만 있던 항목
+alter table public.products add column if not exists spec            text;    -- 규격·옵션
+alter table public.products add column if not exists category        text;    -- 카테고리
+alter table public.products add column if not exists counterpart_sku text;    -- 상대 프로젝트 SKU (다온↔키토)
+alter table public.products add column if not exists note            text;    -- 확인 필요·비고
+alter table public.products add column if not exists coop_group      text;    -- 축협 보고서 품목군 (3단계)
+alter table public.products add column if not exists ramen_packs     numeric; -- 봉지라면 봉 수 (40봉 = 1박스, 3단계)
+
+-- 2. 정산 공급처 이력: effective_from 날짜부터 이 공급처에 돈을 준다 (정산·축협 보고서 기준).
+--    업체별 발주서 파일은 이력과 상관없이 제품의 공급처·송장 양식으로 만든다.
+create table if not exists public.product_supplier_history (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null references auth.users(id) on delete cascade,
+  sku            text not null,
+  supplier_name  text not null,
+  supplier_id    uuid references public.suppliers(id) on delete set null,
+  effective_from date not null,
+  created_at     timestamptz not null default now(),
+  unique (user_id, sku, effective_from)
+);
+
+alter table public.product_supplier_history enable row level security;
+drop policy if exists "product_supplier_history_admin_own_all" on public.product_supplier_history;
+create policy "product_supplier_history_admin_own_all" on public.product_supplier_history for all
+  using (auth.uid() = user_id and public.is_admin())
+  with check (auth.uid() = user_id and public.is_admin());
+
+
+-- ── 홈택스 일괄발급용 사업자 정보 (migration-hometax-parties.sql 와 같음) ────────
+create table if not exists public.hometax_parties (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  role        text not null check (role in ('SUPPLIER', 'KITO', 'DAON')),  -- 공급자 / 키토 운영사 / 다온 운영사
+  biz_no      text not null check (biz_no ~ '^[0-9]{10}$'),               -- '-' 없이 10자리
+  sub_no      text not null default '',                                   -- 종사업장번호
+  name        text not null,                                              -- 상호
+  ceo         text not null,                                              -- 대표자 성명
+  address     text not null default '',
+  biz_type    text not null default '',                                   -- 업태
+  biz_item    text not null default '',                                   -- 종목
+  email1      text not null default '',
+  email2      text not null default '',
+  updated_at  timestamptz not null default now(),
+  unique (user_id, role)
+);
+
+alter table public.hometax_parties enable row level security;
+drop policy if exists "hometax_parties_admin_own_all" on public.hometax_parties;
+create policy "hometax_parties_admin_own_all" on public.hometax_parties for all
+  using (auth.uid() = user_id and public.is_admin())
+  with check (auth.uid() = user_id and public.is_admin());

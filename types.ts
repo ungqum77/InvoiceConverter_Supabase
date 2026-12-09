@@ -67,6 +67,14 @@ export interface Product {
   vatType?: VatType;      // 과세/면세 구분 (기본 과세)
   /** 같은 수취인·주소로 가는 같은 발주처 제품끼리 송장 한 장으로 묶어도 되는지 */
   bundleShipping?: boolean;
+
+  // 단가표 항목 (supabase/migration-stage1-pricetable.sql)
+  spec?: string;           // 규격·옵션
+  category?: string;       // 카테고리
+  counterpartSku?: string; // 상대 프로젝트(다온↔키토) SKU
+  note?: string;           // 확인 필요·비고
+  coopGroup?: string;      // 축협 보고서 품목군
+  ramenPacks?: number;     // 봉지라면 봉 수 (40봉 = 1박스)
 }
 
 export interface SalesRecord {

@@ -27,3 +27,12 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+
+# 판매가·수익 자료 (커밋·배포 금지)
+참고자료/
+
+# Claude Code MCP 연결 설정 (로컬 전용)
+.mcp.json
+
+# 홈택스 사업자 정보 값 (공개 저장소라 커밋 금지)
+*.local.sql
