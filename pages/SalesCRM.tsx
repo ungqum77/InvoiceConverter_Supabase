@@ -82,7 +82,7 @@ export const SalesCRM: React.FC = () => {
     // Stats Calculation
     const totalSales = filteredRecords.reduce((sum, r) => sum + r.total_sales_amount, 0);
     const totalPurchase = filteredRecords.reduce((sum, r) => sum + r.total_purchase_amount, 0);
-    const totalProfit = filteredRecords.reduce((sum, r) => sum + r.net_profit, 0);
+    const totalProfit = filteredRecords.reduce((sum, r) => sum + (r.net_profit ?? 0), 0);
     const totalOrders = filteredRecords.reduce((sum, r) => sum + r.quantity, 0);
     const roi = totalPurchase > 0 ? (totalProfit / totalSales) * 100 : 0;
 
@@ -97,7 +97,7 @@ export const SalesCRM: React.FC = () => {
 
             if (!grouped[key]) grouped[key] = { name: key, sales: 0, profit: 0 };
             grouped[key].sales += r.total_sales_amount;
-            grouped[key].profit += r.net_profit;
+            grouped[key].profit += r.net_profit ?? 0;
         });
 
         return Object.values(grouped).sort((a, b) => chartMode === 'date' ? new Date(a.name).getTime() - new Date(b.name).getTime() : b.sales - a.sales);
@@ -115,7 +115,7 @@ export const SalesCRM: React.FC = () => {
             "매입액": r.total_purchase_amount,
             "배송비": r.total_shipping_cost,
             "수수료": r.total_market_fee,
-            "순수익": r.net_profit
+            "순수익": r.net_profit ?? ''
         })));
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Sales_Report");
@@ -272,7 +272,7 @@ export const SalesCRM: React.FC = () => {
                                 <tr><td colSpan={10} className="p-12 text-center text-slate-400">해당 기간의 데이터가 없습니다.</td></tr>
                             ) : (
                                 filteredRecords.map(r => {
-                                    const itemRoi = r.total_sales_amount > 0 ? (r.net_profit / r.total_sales_amount) * 100 : 0;
+                                    const itemRoi = r.total_sales_amount > 0 ? ((r.net_profit ?? 0) / r.total_sales_amount) * 100 : 0;
                                     const isDuplicate = r.order_id && duplicateOrderIds.has(r.order_id);
                                     
                                     return (
@@ -299,7 +299,7 @@ export const SalesCRM: React.FC = () => {
                                             <td className="px-4 py-3 text-right font-mono text-blue-600">{r.total_sales_amount.toLocaleString()}</td>
                                             <td className="px-4 py-3 text-right font-mono text-red-500">{r.total_purchase_amount.toLocaleString()}</td>
                                             <td className="px-4 py-3 text-right font-mono text-slate-400">{itemRoi.toFixed(0)}%</td>
-                                            <td className="px-4 py-3 text-right font-mono font-bold text-green-600 bg-green-50/30">{r.net_profit.toLocaleString()}</td>
+                                            <td className="px-4 py-3 text-right font-mono font-bold text-green-600 bg-green-50/30">{r.net_profit === null ? '단가 확인 필요' : r.net_profit.toLocaleString()}</td>
                                         </tr>
                                     );
                                 })

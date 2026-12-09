@@ -97,8 +97,20 @@ export interface SalesRecord {
   total_vat_amount?: number;     // 매입 부가세
   total_shipping_cost: number;
   total_market_fee: number;
-  net_profit: number; // 순수익
-  
+  net_profit: number | null; // 순수익. 업체공급가를 모르면 null
+
+  // 2단계 정산 (migration-stage2-settlement.sql 전에는 저장하지 않는다)
+  project?: string;
+  round_name?: string;
+  round_seq?: string;
+  sales_vat?: number;
+  unit_shipping?: number;
+  total_other_cost?: number;
+  settle_supplier?: string;
+  price_source?: 'order' | 'table';
+  needs_check?: string | null;
+  source?: string;
+
   order_date: string;
   created_at: string;
 }

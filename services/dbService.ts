@@ -77,12 +77,13 @@ export interface SchemaSupport {
   productBundle: boolean;   // products.bundle_shipping
   productGroups: boolean;   // product_groups 테이블 + products.group_id
   productMeta: boolean;     // products.spec 등 단가표 항목 + product_supplier_history
+  salesRound: boolean;      // sales_records.round_name 등 2단계 정산 열
 }
 
 /** 마이그레이션 실행 전 기본값. 새 필드는 전부 꺼진 상태로 시작한다. */
 export const NO_SCHEMA_SUPPORT: SchemaSupport = {
   suppliers: false, productVat: false, salesVat: false,
-  templateAliases: false, productBundle: false, productGroups: false, productMeta: false,
+  templateAliases: false, productBundle: false, productGroups: false, productMeta: false, salesRound: false,
 };
 
 let schemaCache: SchemaSupport | null = null;
@@ -99,7 +100,7 @@ export const getSchemaSupport = async (force = false): Promise<SchemaSupport> =>
       return !error;
     } catch (e) { return false; }
   };
-  const [suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta] = await Promise.all([
+  const [suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta, salesRound] = await Promise.all([
     (async () => (await probe('suppliers', 'id')) && (await probe('products', 'supplier_id')))(),
     probe('products', 'vat_type'),
     probe('sales_records', 'total_vat_amount'),
@@ -107,8 +108,9 @@ export const getSchemaSupport = async (force = false): Promise<SchemaSupport> =>
     probe('products', 'bundle_shipping'),
     (async () => (await probe('product_groups', 'id')) && (await probe('products', 'group_id')))(),
     (async () => (await probe('products', 'spec')) && (await probe('product_supplier_history', 'id')))(),
+    probe('sales_records', 'round_name'),
   ]);
-  schemaCache = { suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta };
+  schemaCache = { suppliers, productVat, salesVat, templateAliases, productBundle, productGroups, productMeta, salesRound };
   return schemaCache;
 };
 
@@ -639,7 +641,9 @@ const mergeDuplicateRecords = (records: Omit<SalesRecord, 'id' | 'created_at'>[]
         hit.total_vat_amount = (hit.total_vat_amount ?? 0) + (r.total_vat_amount ?? 0);
         hit.total_shipping_cost += r.total_shipping_cost;
         hit.total_market_fee += r.total_market_fee;
-        hit.net_profit += r.net_profit;
+        hit.net_profit = hit.net_profit === null || r.net_profit === null ? null : hit.net_profit + r.net_profit;
+        if (hit.sales_vat !== undefined) hit.sales_vat += r.sales_vat ?? 0;
+        if (hit.total_other_cost !== undefined) hit.total_other_cost += r.total_other_cost ?? 0;
         mergedCount++;
     }
     return { merged, mergedCount };
@@ -656,6 +660,9 @@ export const deleteOldestSalesRecords = async (count: number) => {
     if (delError) throw delError;
     await logActivity(user.id, 'ROTATE_SALES', `저장 공간 확보를 위해 오래된 데이터 ${idsToDelete.length}건 자동 삭제`);
 };
+
+const SALES_ROUND_COLUMNS = ['project', 'round_name', 'round_seq', 'sales_vat', 'unit_shipping', 'total_other_cost',
+  'settle_supplier', 'price_source', 'needs_check', 'source'];
 
 export const saveSalesRecords = async (input: Omit<SalesRecord, 'id' | 'created_at'>[]): Promise<SalesSaveResult> => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -718,6 +725,7 @@ export const saveSalesRecords = async (input: Omit<SalesRecord, 'id' | 'created_
             const row: any = { ...r };
             if (!schema.salesVat) { delete row.total_supply_amount; delete row.total_vat_amount; }
             if (!schema.suppliers) delete row.supplier_id;
+            if (!schema.salesRound) SALES_ROUND_COLUMNS.forEach(c => delete row[c]);
             return row;
         });
         const { error } = await supabase.from('sales_records').insert(rows);

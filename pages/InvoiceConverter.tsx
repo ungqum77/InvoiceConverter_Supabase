@@ -4,13 +4,20 @@ import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { UploadCloud, FileSpreadsheet, ArrowRight, Download, AlertCircle, CheckCircle2, User, Users, Tag, Loader2, Lock, Youtube, X, ExternalLink, Search, ListFilter, TestTube, DollarSign, Calendar, FolderInput, HardDrive, FolderTree, ChevronRight, Check, FolderOpen } from 'lucide-react';
 import { Button } from '../components/Button';
-import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport } from '../services/dbService';
+import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport, fetchSupplierHistory } from '../services/dbService';
 import { InvoiceRow, MatchedOrder, Product, ColumnMapping, SalesRecord, Supplier, InvoiceTemplate } from '../types';
 import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, normalizeHeader, normalizeAddress, normalizePhone } from '../services/headerMatch';
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
-import { summarizeProjects, PROJECT_LABEL } from '../services/project';
+import { summarizeProjects, PROJECT_LABEL, classifyProject, supplierOn, SupplierHistoryEntry } from '../services/project';
+import { settleLine, parseRound, readOrderPrices, OrderPrice, SettleResult } from '../services/settlement';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
+
+/** 단가 시트 찾기용: 모든 시트를 숫자 그대로(raw) 읽는다 */
+const workbookSheets = (wb: XLSX.WorkBook) => wb.SheetNames.map(name => ({
+  name, rows: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }) as unknown[][],
+}));
+const wonText = (v: number) => `${Math.round(v).toLocaleString('ko-KR')}원`;
 
 const QUANTITY_HEADERS = ['수량', '주문수량', '구매수량', '개수', 'qty', 'quantity'];
 
@@ -110,6 +117,13 @@ export const InvoiceConverter: React.FC = () => {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [saveToCrm, setSaveToCrm] = useState(true);
 
+  // 2단계 정산: 회차·차수, 발주서·계산서에 적힌 판매단가, 정산 공급처 이력
+  const [round, setRound] = useState({ roundName: '', roundSeq: '' });
+  const [orderPrices, setOrderPrices] = useState<Map<string, OrderPrice>>(new Map());
+  const [priceNotes, setPriceNotes] = useState<{ files: string[]; conflicts: { sku: string; values: number[] }[] }>({ files: [], conflicts: [] });
+  const [history, setHistory] = useState<SupplierHistoryEntry[]>([]);
+  const priceFileRef = useRef<HTMLInputElement>(null);
+
   // 양식 열 ↔ 주문서 열 연결
   const [templates, setTemplates] = useState<InvoiceTemplate[]>([]);
   const [aliasSupported, setAliasSupported] = useState(false);
@@ -131,7 +145,10 @@ export const InvoiceConverter: React.FC = () => {
           fetchProducts().then(setDbProducts);
           fetchSuppliers().then(setSuppliers).catch(() => setSuppliers([]));
           fetchTemplates().then(setTemplates).catch(() => setTemplates([]));
-          getSchemaSupport().then(sc => setAliasSupported(sc.templateAliases)).catch(() => {});
+          getSchemaSupport().then(sc => {
+            setAliasSupported(sc.templateAliases);
+            if (sc.productMeta) fetchSupplierHistory().then(setHistory).catch(() => setHistory([]));
+          }).catch(() => {});
       }
   }, [user]);
 
@@ -162,6 +179,11 @@ export const InvoiceConverter: React.FC = () => {
     reader.onload = (evt) => {
       const bstr = evt.target?.result;
       const wb = XLSX.read(bstr, { type: 'binary' });
+      // 다온 발주서의 '품목 합계'처럼 같은 파일 안에 판매단가 시트가 있으면 읽어 둔다
+      const found = readOrderPrices(workbookSheets(wb));
+      setOrderPrices(found.prices);
+      setPriceNotes({ files: found.prices.size > 0 ? [file.name] : [], conflicts: found.conflicts });
+      setRound(parseRound(file.name));
       const ws = wb.Sheets[wb.SheetNames[0]];
       const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }) as any[][];
       if (data.length > 0) {
@@ -238,6 +260,75 @@ export const InvoiceConverter: React.FC = () => {
     reader.readAsBinaryString(file);
     e.target.value = '';
   };
+
+  /** 키토 세금계산서 집계처럼 판매단가가 따로 있는 파일을 더한다 (먼저 읽은 단가를 덮어쓴다) */
+  const handlePriceFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = evt => {
+      const wb = XLSX.read(evt.target?.result, { type: 'binary' });
+      const found = readOrderPrices(workbookSheets(wb));
+      if (found.prices.size === 0) {
+        alert(`${file.name} 에서 SKU 와 단가가 함께 있는 시트를 찾지 못했습니다.\n(SKU 칸이 없는 시트는 제품명으로 맞추지 않고 건너뜁니다: ${found.skipped.join(', ') || '없음'})`);
+        return;
+      }
+      setOrderPrices(prev => new Map([...prev, ...found.prices]));
+      setPriceNotes(prev => ({ files: [...prev.files, file.name], conflicts: [...prev.conflicts, ...found.conflicts] }));
+      if (found.skipped.length > 0) alert(`${found.prices.size}개 SKU 단가를 읽었습니다.\nSKU 칸이 없어 건너뛴 시트: ${found.skipped.join(', ')}`);
+    };
+    reader.readAsBinaryString(file);
+  };
+
+  /** 주문 한 줄의 정산. 판매가는 발주서·계산서 단가가 있으면 그것, 없으면 단가표 값 */
+  const today = new Date().toISOString().slice(0, 10);
+  const settlementOf = (order: MatchedOrder) => {
+    const p = order.product!;
+    const op = orderPrices.get(p.sku.trim().toUpperCase());
+    const salesPrice = op?.unit ?? (p.salesPrice || 0);
+    const line: SettleResult = settleLine({
+      qty: order.quantity, salesPrice, cost: p.purchaseCost, shippingUnit: p.shippingCost,
+      vat: p.vatType === 'exempt' ? 'exempt' : 'taxable', marketFeeRate: p.marketFeeRate, otherCost: p.otherCost,
+    });
+    const checks: string[] = [];
+    if (line.purchase === null) checks.push('업체공급가 없음');
+    if (!salesPrice) checks.push('판매가 없음');
+    if (!String(p.supplierName || '').trim()) checks.push('공급처 없음');
+    if (classifyProject(p.sku) === 'UNKNOWN') checks.push('미분류 SKU');
+    return {
+      line, salesPrice, orderPrice: op?.unit, tablePrice: p.salesPrice || 0,
+      priceSource: (op ? 'order' : 'table') as 'order' | 'table',
+      settleSupplier: supplierOn(history, p.sku, today)?.supplierName ?? p.supplierName,
+      checks,
+    };
+  };
+
+  const settlementView = useMemo(() => {
+    const total = { sales: 0, salesVat: 0, purchase: 0, shipping: 0, fee: 0, other: 0, profit: 0, profitSales: 0, qty: 0 };
+    const diffs = new Map<string, { sku: string; name: string; orderPrice: number; tablePrice: number; qty: number }>();
+    const checks = new Map<string, { sku: string; name: string; reasons: string[]; qty: number }>();
+    let fromOrder = 0, lines = 0;
+    matchedData.forEach(o => {
+      if (o.status !== 'matched' || !o.product) return;
+      const s = settlementOf(o);
+      lines++;
+      if (s.priceSource === 'order') fromOrder++;
+      total.qty += s.line.qty; total.sales += s.line.sales; total.salesVat += s.line.salesVat;
+      total.shipping += s.line.shipping; total.fee += s.line.marketFee; total.other += s.line.other;
+      if (s.line.profit !== null) { total.purchase += s.line.purchase!; total.profit += s.line.profit; total.profitSales += s.line.sales; }
+      if (s.orderPrice !== undefined && s.orderPrice !== s.tablePrice) {
+        const d = diffs.get(o.product.sku) ?? { sku: o.product.sku, name: o.product.name, orderPrice: s.orderPrice, tablePrice: s.tablePrice, qty: 0 };
+        d.qty += s.line.qty; diffs.set(o.product.sku, d);
+      }
+      if (s.checks.length > 0) {
+        const c = checks.get(o.product.sku) ?? { sku: o.product.sku, name: o.product.name, reasons: s.checks, qty: 0 };
+        c.qty += s.line.qty; checks.set(o.product.sku, c);
+      }
+    });
+    return { total, diffs: [...diffs.values()], checks: [...checks.values()], fromOrder, lines };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchedData, orderPrices, history]);
 
   const processMatching = async () => {
     if (!mapping.sku || !mapping.productName || !mapping.orderer || !mapping.receiver) return;
@@ -586,8 +677,8 @@ export const InvoiceConverter: React.FC = () => {
         if (order.status === 'matched' && product && product.templateId) {
            if (saveToCrm) {
                const qty = order.quantity;
-               // 금액 계산은 services/calc.ts 한 곳에서만 수행한다.
-               const calc = purchaseOf(order);
+               // 정산 금액은 services/settlement.ts 한 곳에서만 계산한다. 그때의 단가를 그대로 저장한다.
+               const s = settlementOf(order);
                const { name: resolvedName } = getResolvedProductName(order);
                const orderIdValue = mapping.orderId ? String(order.originalData[mapping.orderId] || '').trim() : undefined;
 
@@ -595,14 +686,23 @@ export const InvoiceConverter: React.FC = () => {
                    user_id: user!.id, product_id: product.id, product_name: resolvedName, product_sku: product.sku,
                    supplier_name: product.supplierName, supplier_id: product.supplierId,
                    order_id: orderIdValue, quantity: qty,
-                   unit_sales_price: product.salesPrice || 0, unit_purchase_cost: product.purchaseCost || 0,
-                   total_sales_amount: calc.salesAmount,
-                   total_purchase_amount: calc.purchase.total,
-                   total_supply_amount: calc.purchase.supply,
-                   total_vat_amount: calc.purchase.vat,
-                   total_shipping_cost: calc.shippingAmount,
-                   total_market_fee: calc.marketFee,
-                   net_profit: calc.netProfit,
+                   unit_sales_price: s.salesPrice, unit_purchase_cost: product.purchaseCost || 0,
+                   total_sales_amount: s.line.sales,
+                   total_purchase_amount: s.line.purchase ?? 0,
+                   total_supply_amount: (s.line.purchase ?? 0) - (s.line.purchaseVat ?? 0),
+                   total_vat_amount: s.line.purchaseVat ?? 0,
+                   total_shipping_cost: s.line.shipping,
+                   total_market_fee: s.line.marketFee,
+                   net_profit: s.line.profit,
+                   project: classifyProject(product.sku),
+                   round_name: round.roundName.trim() || undefined,
+                   round_seq: round.roundSeq.trim() || undefined,
+                   sales_vat: s.line.salesVat,
+                   unit_shipping: product.shippingCost || 0,
+                   total_other_cost: s.line.other,
+                   settle_supplier: s.settleSupplier,
+                   price_source: s.priceSource,
+                   needs_check: s.checks.join(', ') || null,
                    order_date: new Date().toISOString()
                });
            }
@@ -617,6 +717,7 @@ export const InvoiceConverter: React.FC = () => {
 
   const saveCrmDataOnly = async (records: any[]) => {
       if (saveToCrm && records.length > 0) {
+          if (!round.roundName.trim() && !window.confirm('회차를 입력하지 않았습니다. 회차 없이 정산 기록을 저장할까요?\n(취소하면 파일만 만들고 기록은 저장하지 않습니다)')) return;
           try {
               const result = await saveSalesRecords(records);
               if (!result.success && result.error === 'LIMIT_REACHED' && result.countToDelete) {
@@ -934,6 +1035,82 @@ export const InvoiceConverter: React.FC = () => {
                         <div key={sku} className="flex justify-between py-0.5"><span className="truncate">{sku}</span><span className="text-slate-400 ml-2">{n}건</span></div>
                       ))}
                     </div>
+                  </div>
+                )}
+                {settlementView.lines > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-lg p-4 mb-6 text-[11px] text-slate-700 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b className="text-sm text-slate-900 mr-2">정산</b>
+                      <label className="flex items-center gap-1">회차
+                        <input value={round.roundName} onChange={e => setRound({ ...round, roundName: e.target.value })}
+                          placeholder="예: 17회" className="border rounded px-2 py-1 w-20" /></label>
+                      <label className="flex items-center gap-1">차수
+                        <input value={round.roundSeq} onChange={e => setRound({ ...round, roundSeq: e.target.value })}
+                          placeholder="예: 1차" className="border rounded px-2 py-1 w-20" /></label>
+                      <span className="text-slate-400">파일 이름에서 읽었습니다. 틀리면 고쳐 주세요.</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>판매가: 발주서·계산서 단가 <b>{settlementView.fromOrder}</b>줄 / 단가표 <b>{settlementView.lines - settlementView.fromOrder}</b>줄</span>
+                      {priceNotes.files.length > 0 && <span className="text-slate-400">({priceNotes.files.join(', ')})</span>}
+                      <button onClick={() => priceFileRef.current?.click()} className="ml-auto px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-bold">
+                        계산서 집계 파일 더하기
+                      </button>
+                      <input ref={priceFileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handlePriceFile} />
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        ['매출', settlementView.total.sales], ['매출 중 부가세', settlementView.total.salesVat],
+                        ['구매비용', settlementView.total.purchase], ['택배비', settlementView.total.shipping],
+                        ['수수료', settlementView.total.fee], ['기타비용', settlementView.total.other],
+                        ['수익', settlementView.total.profit],
+                      ].map(([label, v]) => (
+                        <div key={label as string} className="bg-slate-50 rounded p-2">
+                          <div className="text-slate-500">{label}</div>
+                          <div className="font-mono font-bold text-slate-900">{wonText(v as number)}</div>
+                        </div>
+                      ))}
+                      <div className="bg-slate-50 rounded p-2">
+                        <div className="text-slate-500">수익률</div>
+                        <div className="font-mono font-bold text-slate-900">
+                          {settlementView.total.profitSales > 0 ? `${(settlementView.total.profit / settlementView.total.profitSales * 100).toFixed(1)}%` : '-'}
+                        </div>
+                      </div>
+                    </div>
+                    {settlementView.checks.length > 0 && (
+                      <p className="text-slate-500">구매비용·수익·수익률은 업체공급가가 있는 줄만 더했습니다. 아래 "단가 확인 필요" 줄은 매출에만 들어갑니다.</p>
+                    )}
+                    {settlementView.diffs.length > 0 && (
+                      <div className="bg-blue-50 border border-blue-100 rounded p-2">
+                        <b className="text-blue-900">발주서 단가와 단가표가 다른 SKU {settlementView.diffs.length}종</b> — 발주서 단가로 정산합니다
+                        <div className="mt-1 max-h-32 overflow-y-auto font-mono">
+                          {settlementView.diffs.map(d => (
+                            <div key={d.sku} className="flex justify-between gap-2 py-0.5">
+                              <span className="truncate">{d.sku} {d.name}</span>
+                              <span className="shrink-0">발주서 {d.orderPrice.toLocaleString()} / 단가표 {d.tablePrice.toLocaleString()} · {d.qty}개</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {priceNotes.conflicts.length > 0 && (
+                      <div className="bg-amber-50 border border-amber-100 rounded p-2 text-amber-900">
+                        <b>같은 SKU 에 단가가 여러 개</b> — 처음 값으로 정산합니다:{' '}
+                        {priceNotes.conflicts.map(c => `${c.sku} (${c.values.map(v => v.toLocaleString()).join(' / ')})`).join(', ')}
+                      </div>
+                    )}
+                    {settlementView.checks.length > 0 && (
+                      <div className="bg-amber-50 border border-amber-100 rounded p-2 text-amber-900">
+                        <b>단가 확인 필요 {settlementView.checks.length}종</b> — 정산은 저장되고 수익은 비워 둡니다. 단가표 화면에서 채워 주세요.
+                        <div className="mt-1 max-h-32 overflow-y-auto font-mono">
+                          {settlementView.checks.map(c => (
+                            <div key={c.sku} className="flex justify-between gap-2 py-0.5">
+                              <span className="truncate">{c.sku} {c.name}</span>
+                              <span className="shrink-0">{c.reasons.join(', ')} · {c.qty}개</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
                 {noTemplateProducts.length > 0 && (
