@@ -1,314 +1,264 @@
-import React, { useState, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { Upload, FileSpreadsheet, CheckCircle2, ShieldAlert, Merge, RefreshCw, X } from 'lucide-react';
+import { Upload, FileSpreadsheet, ShieldAlert, Merge, X, AlertTriangle, CheckCircle2, Download } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import {
+  findOriginalKeyCol, pickCourierKeyCol, findHeaderCol, buildTrackingMap, duplicateKeys, keyText, splitKeys,
+} from '../services/trackingMatch';
+import { cellRef } from '../services/xlsxPaint';
+
+/**
+ * 송장번호 되돌려 넣기 (관리자 전용)
+ * 원본 주문서 1개 + 업체가 운송장번호를 채운 발주서 여러 개 → 원본 주문서에 택배사·운송장번호를 채운다.
+ * KEY: 키토 = 상품발주번호, 다온 = 상품주문번호. 원본 파일의 다른 시트·시트 이름·칸 모양은 그대로 둔다.
+ */
+type Original = { name: string; wb: XLSX.WorkBook; aoa: unknown[][] };
+type Courier = { name: string; rows: unknown[][] };
+type Cols = { keyCol: number; courierCol: number; trackingCol: number };
+type Result = {
+  total: number; filled: number; kept: number;
+  missing: { key: string; receiver: string }[];
+  notInOriginal: { key: string; file: string }[];
+  conflicts: { key: string; values: string[] }[];
+  emptyTracking: { file: string; key: string }[];
+  bytesName: string; wb: XLSX.WorkBook;
+};
+
+const readBook = (file: File) => file.arrayBuffer().then(buf => XLSX.read(buf, { type: 'array' }));
+const firstSheet = (wb: XLSX.WorkBook) => wb.Sheets[wb.SheetNames[0]];
 
 export const InvoiceMatcher: React.FC = () => {
   const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
-  const [step, setStep] = useState<1 | 2>(1);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [original, setOriginal] = useState<Original | null>(null);
+  const [origKeyCol, setOrigKeyCol] = useState(-1);
+  const [couriers, setCouriers] = useState<Courier[]>([]);
+  const [overrides, setOverrides] = useState<Record<string, Partial<Cols>>>({});
+  const [result, setResult] = useState<Result | null>(null);
+  const origRef = useRef<HTMLInputElement>(null);
+  const courierRef = useRef<HTMLInputElement>(null);
 
-  // File 1: 원본 주문서 (Target) - 구조 유지를 위해 2차원 배열(AoA)로 저장
-  const [originalFile, setOriginalFile] = useState<{name: string, data: any[][], headers: string[]} | null>(null);
-  
-  // File 2: 송장 파일 (Source) - 데이터 조회를 위해 객체 배열로 저장
-  const [courierFile, setCourierFile] = useState<{name: string, data: any[], headers: string[]} | null>(null);
+  const headers = (original?.aoa[0] ?? []).map(h => String(h ?? ''));
+  const originalKeys = useMemo(() => {
+    if (!original || origKeyCol < 0) return [] as string[];
+    return original.aoa.slice(1).map(r => keyText(r?.[origKeyCol]));
+  }, [original, origKeyCol]);
+  const keySet = useMemo(() => new Set(originalKeys.filter(Boolean)), [originalKeys]);
+  const dups = useMemo(() => duplicateKeys(originalKeys), [originalKeys]);
 
-  // Mapping Configuration
-  const [mapping, setMapping] = useState({
-    originalOrderCol: '', // 원본의 주문번호 열 헤더명
-    courierOrderCol: '',  // 송장파일의 주문번호 열 헤더명
-    courierNameCol: '',   // 송장파일의 택배사 열 헤더명
-    trackingNumCol: ''    // 송장파일의 운송장번호 열 헤더명
-  });
+  /** 업체 파일마다 KEY·택배사·운송장 열. 자동으로 고르고, 사용자가 바꾼 것은 덮어쓴다 */
+  const courierCols = useMemo(() => couriers.map(c => {
+    const h = c.rows[0] ?? [];
+    const auto = pickCourierKeyCol(c.rows, keySet);
+    const cols: Cols = {
+      keyCol: auto.col,
+      courierCol: findHeaderCol(h, ['택배사']),
+      trackingCol: findHeaderCol(h, ['운송장', '송장번호']),
+      ...overrides[c.name],
+    };
+    const hits = c.rows.slice(1).filter(r => splitKeys(r?.[cols.keyCol]).some(k => keySet.has(k))).length;
+    return { ...c, ...cols, hits };
+  }), [couriers, keySet, overrides]);
 
-  const originalInputRef = useRef<HTMLInputElement>(null);
-  const courierInputRef = useRef<HTMLInputElement>(null);
-
-  // 관리자 권한 체크
   if (!user || !isAdmin) {
     return (
-        <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-4">
-            <ShieldAlert size={48} className="text-red-500 mb-4"/>
-            <h2 className="text-2xl font-bold text-slate-900">접근 권한이 없습니다</h2>
-            <p className="text-slate-500 mb-6">이 페이지는 관리자 전용입니다.</p>
-            <Button onClick={() => navigate('/')}>홈으로 돌아가기</Button>
-        </div>
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-4">
+        <ShieldAlert size={48} className="text-red-500 mb-4" />
+        <h2 className="text-2xl font-bold text-slate-900">접근 권한이 없습니다</h2>
+        <Button onClick={() => navigate('/')}>홈으로 돌아가기</Button>
+      </div>
     );
   }
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, type: 'original' | 'courier') => {
+  const onOriginal = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const bstr = evt.target?.result;
-      if (typeof bstr !== 'string') return;
-      const wb = XLSX.read(bstr, { type: 'binary' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-
-      if (type === 'original') {
-        // 원본 파일: 구조 유지를 위해 header: 1 (Array of Arrays) 옵션 사용
-        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
-        if (data.length > 0) {
-            // 첫 번째 행을 헤더로 간주
-            const headers = data[0].map(h => String(h));
-            setOriginalFile({ name: file.name, data, headers });
-        }
-      } else {
-        // 송장 파일: 데이터 조회가 목적이므로 객체(JSON) 형태로 변환 + 헤더 추출
-        const dataAoA = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
-        if (dataAoA.length > 0) {
-            const headers = dataAoA[0].map(h => String(h));
-            // 실제 데이터는 객체 형태로 다시 파싱 (조회 편의성)
-            const dataObjs = XLSX.utils.sheet_to_json(ws);
-            setCourierFile({ name: file.name, data: dataObjs, headers });
-        }
-      }
-    };
-    reader.readAsBinaryString(file);
     e.target.value = '';
-  };
-
-  const processMerge = () => {
-    if (!originalFile || !courierFile) return;
-    if (!mapping.originalOrderCol || !mapping.courierOrderCol || !mapping.courierNameCol || !mapping.trackingNumCol) {
-        alert("모든 열 매핑을 선택해주세요.");
-        return;
-    }
-
-    setIsProcessing(true);
+    if (!file) return;
     try {
-        // 1. 송장 정보를 Map으로 생성 (빠른 검색용)
-        const courierMap = new Map<string, { name: string, tracking: string }>();
-        courierFile.data.forEach((row: any) => {
-            // 비교 키: 공백 제거 및 문자열 변환
-            const key = String(row[mapping.courierOrderCol] || '').trim();
-            if (key) {
-                courierMap.set(key, {
-                    name: String(row[mapping.courierNameCol] || ''),
-                    tracking: String(row[mapping.trackingNumCol] || '')
-                });
-            }
-        });
+      const wb = await readBook(file);
+      const aoa = XLSX.utils.sheet_to_json(firstSheet(wb), { header: 1, raw: true, defval: '' }) as unknown[][];
+      setOriginal({ name: file.name, wb, aoa });
+      setOrigKeyCol(findOriginalKeyCol(aoa[0] ?? []));
+      setResult(null);
+    } catch (err: any) { alert('원본 주문서를 읽지 못했습니다: ' + err.message); }
+  };
 
-        // 2. 원본 데이터 수정 (In-place update)
-        // 복사본 생성 (React State 불변성 유지보다는 성능 및 로직 단순화를 위해 데이터 복제)
-        const updatedData = [...originalFile.data]; 
-        const headerRow = updatedData[0]; // 헤더 행
-
-        // 2-1. 원본에서 '키' 컬럼 인덱스 찾기
-        const keyColIndex = headerRow.findIndex(h => String(h) === mapping.originalOrderCol);
-        
-        if (keyColIndex === -1) throw new Error("원본 파일에서 선택한 주문번호 열을 찾을 수 없습니다.");
-
-        // 2-2. '택배사', '운송장번호' 컬럼 인덱스 찾기 (없으면 추가)
-        let courierColIndex = headerRow.findIndex(h => String(h).includes('택배사'));
-        let trackingColIndex = headerRow.findIndex(h => String(h).includes('운송장') || String(h).includes('송장번호'));
-
-        // 헤더가 없으면 맨 뒤에 추가
-        if (courierColIndex === -1) {
-            courierColIndex = headerRow.length;
-            updatedData[0][courierColIndex] = '택배사';
-        }
-        if (trackingColIndex === -1) {
-            trackingColIndex = headerRow.length; 
-            // 만약 택배사를 방금 추가했다면 그 다음 열이 됨
-            if (trackingColIndex === courierColIndex) trackingColIndex++; 
-            updatedData[0][trackingColIndex] = '운송장번호';
-        }
-
-        // 3. 데이터 순회하며 매칭 및 업데이트
-        let matchCount = 0;
-        // 헤더(0번 인덱스) 제외하고 1번부터 시작
-        for (let i = 1; i < updatedData.length; i++) {
-            const row = updatedData[i];
-            const key = String(row[keyColIndex] || '').trim();
-            
-            if (key && courierMap.has(key)) {
-                const match = courierMap.get(key)!;
-                // 해당 인덱스에 값 업데이트 (배열 크기가 작으면 자동 확장됨)
-                row[courierColIndex] = match.name;
-                row[trackingColIndex] = match.tracking;
-                matchCount++;
-            }
-        }
-
-        // 4. 엑셀 생성 및 다운로드 (원본 파일명 그대로 사용)
-        const wb = XLSX.utils.book_new();
-        const ws = XLSX.utils.aoa_to_sheet(updatedData);
-        XLSX.utils.book_append_sheet(wb, ws, "배송정보입력완료");
-        
-        // 다운로드 실행
-        XLSX.writeFile(wb, originalFile.name);
-
-        alert(`총 ${updatedData.length - 1}건 중 ${matchCount}건의 배송 정보가 입력되었습니다.`);
-        setStep(2);
-    } catch (e: any) {
-        alert("처리 중 오류 발생: " + e.message);
-        console.error(e);
-    } finally {
-        setIsProcessing(false);
+  const onCouriers = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const read: Courier[] = [];
+    for (const f of files) {
+      try {
+        // 운송장번호는 화면에 보이는 글자 그대로 (앞자리 0, 긴 숫자 보존)
+        const rows = XLSX.utils.sheet_to_json(firstSheet(await readBook(f)), { header: 1, raw: false, defval: '' }) as unknown[][];
+        read.push({ name: f.name, rows });
+      } catch (err: any) { alert(`${f.name} 을 읽지 못했습니다: ${err.message}`); }
     }
+    setCouriers(list => [...list.filter(c => !read.some(r => r.name === c.name)), ...read]);
+    setResult(null);
   };
 
-  const reset = () => {
-      setStep(1);
-      setOriginalFile(null);
-      setCourierFile(null);
-      setMapping({ originalOrderCol: '', courierOrderCol: '', courierNameCol: '', trackingNumCol: '' });
+  const run = () => {
+    if (!original) return;
+    if (origKeyCol < 0) { alert('원본 주문서의 KEY 열(상품발주번호·상품주문번호)을 골라 주세요.'); return; }
+    if (dups.length) { alert(`원본 주문서의 KEY 열에 같은 값이 ${dups.length}개 있습니다. 이 열은 주문마다 하나뿐인 KEY 가 아닙니다.\n예: ${dups.slice(0, 3).join(', ')}`); return; }
+    const bad = courierCols.filter(c => c.keyCol < 0 || c.trackingCol < 0);
+    if (bad.length) { alert(`KEY 열이나 운송장번호 열을 못 찾은 파일이 있습니다:\n${bad.map(b => b.name).join('\n')}`); return; }
+
+    const { map, conflicts, emptyTracking } = buildTrackingMap(courierCols.map(c => ({ name: c.name, rows: c.rows, keyCol: c.keyCol, courierCol: c.courierCol, trackingCol: c.trackingCol })));
+
+    const ws = firstSheet(original.wb);
+    const range = XLSX.utils.decode_range(ws['!ref'] ?? 'A1');
+    let cCol = headers.findIndex(h => h.includes('택배사'));
+    let tCol = headers.findIndex(h => h.includes('운송장') || h.includes('송장번호'));
+    const set = (c: number, r: number, v: string) => { ws[cellRef(c, r)] = { t: 's', v }; if (c > range.e.c) range.e.c = c; };
+    if (cCol < 0) { cCol = range.e.c + 1; set(cCol, 0, '택배사'); }
+    if (tCol < 0) { tCol = range.e.c + 1; set(tCol, 0, '운송장번호'); }
+
+    const recvCol = headers.findIndex(h => /수령인|수령자|수취인|받는/.test(h));
+    let filled = 0, kept = 0;
+    const missing: Result['missing'] = [];
+    original.aoa.slice(1).forEach((row, i) => {
+      const key = keyText(row?.[origKeyCol]);
+      if (!key) return;
+      const hit = map.get(key);
+      if (!hit) {
+        if (keyText(row?.[tCol])) kept++;   // 원래 송장번호가 있던 줄은 그대로 둔다
+        else missing.push({ key, receiver: recvCol >= 0 ? String(row?.[recvCol] ?? '') : '' });
+        return;
+      }
+      if (hit.courier) set(cCol, i + 1, hit.courier);
+      set(tCol, i + 1, hit.tracking);
+      filled++;
+    });
+    ws['!ref'] = XLSX.utils.encode_range(range);
+
+    const notInOriginal = [...map.entries()].filter(([k]) => !keySet.has(k)).map(([key, v]) => ({ key, file: v.file }));
+    setResult({ total: keySet.size, filled, kept, missing, notInOriginal, conflicts, emptyTracking, bytesName: original.name, wb: original.wb });
   };
+
+  const download = () => result && XLSX.writeFile(result.wb, result.bytesName);
+  const sel = 'text-xs border border-slate-200 rounded px-1.5 py-1 max-w-[160px]';
+  const colOptions = (h: unknown[]) => [<option key={-1} value={-1}>(없음)</option>, ...h.map((x, i) => <option key={i} value={i}>{String(x || `${i + 1}열`)}</option>)];
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
-        <div className="mb-8 flex items-center gap-3">
-            <div className="p-2 bg-indigo-100 text-indigo-600 rounded-lg">
-                <Merge size={24} />
+    <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+      <div className="flex items-center gap-3">
+        <div className="p-2 bg-indigo-100 text-indigo-600 rounded-lg"><Merge size={24} /></div>
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">송장번호 되돌려 넣기</h1>
+          <p className="text-sm text-slate-500">원본 주문서에 업체 발주서의 택배사·운송장번호를 KEY(키토 상품발주번호, 다온 상품주문번호)로 맞춰 채웁니다.</p>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-6">
+        <div className={`p-5 border-2 border-dashed rounded-xl ${original ? 'border-green-300 bg-green-50' : 'border-slate-300 bg-white'}`}>
+          <div className="flex justify-between mb-2">
+            <span className="text-xs font-bold text-slate-500">1. 원본 주문서 (채워질 파일)</span>
+            {original && <button onClick={() => { setOriginal(null); setResult(null); }}><X size={16} className="text-slate-400" /></button>}
+          </div>
+          {original ? (
+            <div className="space-y-2 text-sm">
+              <div className="flex items-center gap-2 font-bold text-green-700"><FileSpreadsheet size={18} />{original.name}</div>
+              <div>주문 {original.aoa.length - 1}줄 · KEY 열{' '}
+                <select className={sel} value={origKeyCol} onChange={e => { setOrigKeyCol(Number(e.target.value)); setResult(null); }}>{colOptions(headers)}</select>
+              </div>
+              {origKeyCol < 0 && <div className="text-red-600 text-xs">상품발주번호·상품주문번호 열을 찾지 못했습니다. 직접 골라 주세요.</div>}
+              {dups.length > 0 && <div className="text-red-600 text-xs">이 열에 같은 값이 {dups.length}개 있습니다 — 주문마다 하나뿐인 KEY 열이 아닙니다.</div>}
             </div>
-            <div>
-                <h1 className="text-2xl font-bold text-slate-900">배송 정보 매칭 (Admin)</h1>
-                <p className="text-sm text-slate-500">원본 주문서 파일에 택배사 및 송장번호를 채워넣습니다.</p>
-            </div>
+          ) : (
+            <button className="w-full py-6 text-center" onClick={() => origRef.current?.click()}>
+              <Upload size={28} className="mx-auto text-slate-300 mb-2" /><span className="text-sm font-bold text-slate-600">원본 주문서 올리기</span>
+            </button>
+          )}
+          <input ref={origRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={onOriginal} />
         </div>
 
-        {step === 1 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* 왼쪽: 파일 업로드 영역 */}
-                <div className="space-y-6">
-                    {/* 원본 파일 업로드 */}
-                    <div className={`p-6 border-2 border-dashed rounded-xl transition-all ${originalFile ? 'border-green-300 bg-green-50' : 'border-slate-300 hover:border-primary bg-white'}`}>
-                        <div className="flex justify-between items-start mb-2">
-                            <span className="text-xs font-bold uppercase text-slate-500">Step 1. 원본 주문서 (입력 대상)</span>
-                            {originalFile && <button onClick={() => setOriginalFile(null)}><X size={16} className="text-slate-400 hover:text-red-500"/></button>}
-                        </div>
-                        {originalFile ? (
-                            <div className="flex items-center gap-3 text-green-700 font-bold">
-                                <FileSpreadsheet size={24}/>
-                                <span className="truncate">{originalFile.name}</span>
-                            </div>
-                        ) : (
-                            <div className="text-center py-4 cursor-pointer" onClick={() => originalInputRef.current?.click()}>
-                                <Upload size={32} className="mx-auto text-slate-300 mb-2"/>
-                                <p className="text-sm font-bold text-slate-600">원본 엑셀 파일 업로드</p>
-                                <p className="text-[10px] text-slate-400 mt-1">* 이 파일에 정보가 입력되어 다시 다운로드됩니다.</p>
-                                <input type="file" accept=".xlsx, .xls" className="hidden" ref={originalInputRef} onChange={(e) => handleFileUpload(e, 'original')}/>
-                            </div>
-                        )}
-                    </div>
+        <div className="p-5 border-2 border-dashed rounded-xl border-slate-300 bg-white">
+          <div className="flex justify-between mb-2">
+            <span className="text-xs font-bold text-slate-500">2. 운송장번호가 채워진 업체 발주서 (여러 개 가능)</span>
+            {couriers.length > 0 && <button onClick={() => { setCouriers([]); setOverrides({}); setResult(null); }}><X size={16} className="text-slate-400" /></button>}
+          </div>
+          <button className="w-full py-6 text-center" onClick={() => courierRef.current?.click()}>
+            <Upload size={28} className="mx-auto text-slate-300 mb-2" /><span className="text-sm font-bold text-slate-600">업체 파일 올리기 ({couriers.length}개)</span>
+          </button>
+          <input ref={courierRef} type="file" accept=".xlsx,.xls" multiple className="hidden" onChange={onCouriers} />
+        </div>
+      </div>
 
-                    {/* 송장 파일 업로드 */}
-                    <div className={`p-6 border-2 border-dashed rounded-xl transition-all ${courierFile ? 'border-blue-300 bg-blue-50' : 'border-slate-300 hover:border-primary bg-white'}`}>
-                        <div className="flex justify-between items-start mb-2">
-                            <span className="text-xs font-bold uppercase text-slate-500">Step 2. 송장 파일 (정보 출처)</span>
-                            {courierFile && <button onClick={() => setCourierFile(null)}><X size={16} className="text-slate-400 hover:text-red-500"/></button>}
-                        </div>
-                        {courierFile ? (
-                            <div className="flex items-center gap-3 text-blue-700 font-bold">
-                                <FileSpreadsheet size={24}/>
-                                <span className="truncate">{courierFile.name}</span>
-                            </div>
-                        ) : (
-                            <div className="text-center py-4 cursor-pointer" onClick={() => courierInputRef.current?.click()}>
-                                <Upload size={32} className="mx-auto text-slate-300 mb-2"/>
-                                <p className="text-sm font-bold text-slate-600">송장 엑셀 파일 업로드</p>
-                                <input type="file" accept=".xlsx, .xls" className="hidden" ref={courierInputRef} onChange={(e) => handleFileUpload(e, 'courier')}/>
-                            </div>
-                        )}
-                    </div>
-                </div>
+      {courierCols.length > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-slate-500"><tr>
+              {['업체 파일', '줄', 'KEY 열 (자동: 원본과 가장 많이 맞는 열)', '택배사 열', '운송장번호 열', '원본과 맞는 줄', ''].map(h => <th key={h} className="px-2 py-2 text-left">{h}</th>)}
+            </tr></thead>
+            <tbody>
+              {courierCols.map(c => {
+                const h = c.rows[0] ?? [];
+                const ov = (k: keyof Cols) => (e: React.ChangeEvent<HTMLSelectElement>) => { setOverrides(o => ({ ...o, [c.name]: { ...o[c.name], [k]: Number(e.target.value) } })); setResult(null); };
+                return (
+                  <tr key={c.name} className="border-t border-slate-100">
+                    <td className="px-2 py-1.5 font-bold">{c.name}</td>
+                    <td className="px-2 py-1.5">{c.rows.length - 1}</td>
+                    <td className="px-2 py-1.5"><select className={sel} value={c.keyCol} onChange={ov('keyCol')}>{colOptions(h)}</select></td>
+                    <td className="px-2 py-1.5"><select className={sel} value={c.courierCol} onChange={ov('courierCol')}>{colOptions(h)}</select></td>
+                    <td className="px-2 py-1.5"><select className={sel} value={c.trackingCol} onChange={ov('trackingCol')}>{colOptions(h)}</select></td>
+                    <td className={`px-2 py-1.5 font-bold ${c.hits === 0 ? 'text-red-600' : ''}`}>{original ? c.hits : '-'}</td>
+                    <td className="px-2 py-1.5"><button onClick={() => { setCouriers(l => l.filter(x => x.name !== c.name)); setResult(null); }}><X size={14} className="text-slate-400" /></button></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-                {/* 오른쪽: 매핑 및 실행 영역 */}
-                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-fit">
-                    <h3 className="font-bold text-slate-900 mb-4 flex items-center gap-2"><CheckCircle2 size={18} className="text-primary"/> 열 매핑 설정</h3>
-                    
-                    <div className="space-y-4 mb-8">
-                        <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">
-                                원본 주문서의 '공통 값<span className="text-indigo-600 ml-1">(예시 상품발주번호)</span>' 열
-                            </label>
-                            <select 
-                                className="w-full text-sm border-slate-200 rounded-lg p-2.5 focus:ring-primary focus:border-primary disabled:bg-slate-100"
-                                value={mapping.originalOrderCol}
-                                onChange={(e) => setMapping({...mapping, originalOrderCol: e.target.value})}
-                                disabled={!originalFile}
-                            >
-                                <option value="">파일을 먼저 업로드하세요</option>
-                                {originalFile?.headers.map(h => <option key={h} value={h}>{h}</option>)}
-                            </select>
-                        </div>
+      <div className="flex justify-end">
+        <Button onClick={run} disabled={!original || couriers.length === 0} icon={<Merge size={16} />}>송장번호 채우기</Button>
+      </div>
 
-                        <div className="border-t border-slate-100 my-4"></div>
+      {result && (
+        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 text-sm">
+          <div className="flex flex-wrap items-center gap-4">
+            <CheckCircle2 className="text-green-600" size={20} />
+            <span>원본 주문 <b>{result.total}</b>줄 중 <b className="text-green-700">{result.filled}</b>줄 채움</span>
+            {result.kept > 0 && <span className="text-slate-500">원래 송장번호가 있어 둔 줄 {result.kept}</span>}
+            <span className={result.missing.length ? 'text-red-600 font-bold' : 'text-slate-500'}>송장번호 없는 주문 {result.missing.length}줄</span>
+            <Button className="ml-auto" icon={<Download size={16} />} onClick={download}>채운 원본 주문서 내려받기</Button>
+          </div>
+          <p className="text-xs text-slate-500">내려받는 파일은 원본과 이름·시트가 같고, 택배사·운송장번호 칸만 채워져 있습니다.</p>
 
-                        <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">송장 파일의 '주문번호' 열 (비교용)</label>
-                            <select 
-                                className="w-full text-sm border-slate-200 rounded-lg p-2.5 focus:ring-primary focus:border-primary disabled:bg-slate-100"
-                                value={mapping.courierOrderCol}
-                                onChange={(e) => setMapping({...mapping, courierOrderCol: e.target.value})}
-                                disabled={!courierFile}
-                            >
-                                <option value="">파일을 먼저 업로드하세요</option>
-                                {courierFile?.headers.map(h => <option key={h} value={h}>{h}</option>)}
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">송장 파일의 '택배사명' 열 (가져올 값 1)</label>
-                            <select 
-                                className="w-full text-sm border-slate-200 rounded-lg p-2.5 focus:ring-primary focus:border-primary disabled:bg-slate-100"
-                                value={mapping.courierNameCol}
-                                onChange={(e) => setMapping({...mapping, courierNameCol: e.target.value})}
-                                disabled={!courierFile}
-                            >
-                                <option value="">파일을 먼저 업로드하세요</option>
-                                {courierFile?.headers.map(h => <option key={h} value={h}>{h}</option>)}
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-slate-500 mb-1">송장 파일의 '운송장번호' 열 (가져올 값 2)</label>
-                            <select 
-                                className="w-full text-sm border-slate-200 rounded-lg p-2.5 focus:ring-primary focus:border-primary disabled:bg-slate-100"
-                                value={mapping.trackingNumCol}
-                                onChange={(e) => setMapping({...mapping, trackingNumCol: e.target.value})}
-                                disabled={!courierFile}
-                            >
-                                <option value="">파일을 먼저 업로드하세요</option>
-                                {courierFile?.headers.map(h => <option key={h} value={h}>{h}</option>)}
-                            </select>
-                        </div>
-                    </div>
-
-                    <Button 
-                        onClick={processMerge} 
-                        className="w-full py-3" 
-                        isLoading={isProcessing}
-                        disabled={!originalFile || !courierFile}
-                        icon={<Merge size={18} />}
-                    >
-                        정보 업데이트 및 다운로드
-                    </Button>
-                </div>
-            </div>
-        )}
-
-        {step === 2 && (
-            <div className="flex flex-col items-center justify-center p-12 bg-white rounded-xl border border-slate-200 shadow-sm text-center">
-                <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center mb-6">
-                    <CheckCircle2 size={32} />
-                </div>
-                <h2 className="text-2xl font-bold text-slate-900 mb-2">작업 완료!</h2>
-                <p className="text-slate-500 mb-8">
-                    원본 엑셀 파일({originalFile?.name})에 배송 정보가 업데이트되어 다운로드되었습니다.<br/>
-                    <span className="text-xs text-slate-400">브라우저 다운로드 폴더를 확인해주세요.</span>
-                </p>
-                <Button variant="secondary" onClick={reset} icon={<RefreshCw size={16}/>}>
-                    다른 파일 작업하기
-                </Button>
-            </div>
-        )}
+          {result.conflicts.length > 0 && (
+            <Notice title={`같은 KEY 에 다른 운송장번호 ${result.conflicts.length}건 — 첫 번호를 넣었습니다. 확인해 주세요`}>
+              {result.conflicts.map(c => <div key={c.key} className="font-mono">{c.key}: {c.values.join(' / ')}</div>)}
+            </Notice>
+          )}
+          {result.missing.length > 0 && (
+            <Notice title={`송장번호를 못 찾은 원본 주문 ${result.missing.length}줄`}>
+              {result.missing.map(m => <div key={m.key} className="font-mono">{m.key} {m.receiver}</div>)}
+            </Notice>
+          )}
+          {result.emptyTracking.length > 0 && (
+            <Notice title={`업체 파일에 운송장번호가 비어 있는 줄 ${result.emptyTracking.length}개`}>
+              {result.emptyTracking.map((m, i) => <div key={i} className="font-mono">{m.file}: {m.key}</div>)}
+            </Notice>
+          )}
+          {result.notInOriginal.length > 0 && (
+            <Notice title={`업체 파일에는 있는데 이 원본 주문서에 없는 KEY ${result.notInOriginal.length}개 (다른 회차·다른 프로젝트 주문일 수 있음)`}>
+              {result.notInOriginal.map(m => <div key={m.key} className="font-mono">{m.file}: {m.key}</div>)}
+            </Notice>
+          )}
+        </div>
+      )}
     </div>
   );
 };
+
+const Notice: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+    <div className="flex items-center gap-1.5 font-bold mb-1"><AlertTriangle size={14} />{title}</div>
+    <div className="text-xs max-h-48 overflow-y-auto">{children}</div>
+  </div>
+);

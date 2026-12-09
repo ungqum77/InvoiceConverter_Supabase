@@ -11,6 +11,7 @@ import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/
 import { summarizeProjects, PROJECT_LABEL, classifyProject, supplierOn, SupplierHistoryEntry } from '../services/project';
 import { settleLine, parseRound, readOrderPrices, OrderPrice, SettleResult } from '../services/settlement';
 import { isRemoteArea, REMOTE_EXTRA } from '../services/remoteArea';
+import { paintCells, multiKeyCells } from '../services/xlsxPaint';
 import { detailRows, supplierSubtotals, checkRows, SettleLineIn, SheetRow, isCoopAppliance, APPLIANCE } from '../services/report';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -651,6 +652,7 @@ export const InvoiceConverter: React.FC = () => {
     /** 양식에서 수취인 이름이 들어가는 열 — 보내는 사람이 다르면 이름 옆 괄호에 붙인다 */
     const isReceiverCol = (h: string) =>
       !!mapping.receiver && (lookups[group.templateId]?.[h] ?? h) === mapping.receiver;
+    const isKeyCol = (h: string) => !!mapping.orderId && (lookups[group.templateId]?.[h] ?? h) === mapping.orderId;
     const withSenders = (v: any, senders: string[]) =>
       senders.length > 0 && String(v ?? '').trim() ? `${String(v).trim()}(${senders.join('/')})` : v;
 
@@ -690,6 +692,8 @@ export const InvoiceConverter: React.FC = () => {
         if (isProductCol(h)) return finalName;
         if (isReceiverCol(h)) return withSenders(cellValue(head, group.templateId, h), senders);
         if (isQtyCol(h)) return 1;            // 송장 한 장 = 박스 하나
+        // 주문 KEY 는 묶인 주문 모두를 적는다 → 송장번호를 각 주문에 되돌려 넣을 수 있다 (파일에서 노란색으로 칠함)
+        if (isKeyCol(h)) return [...new Set(bucket.map(o => String(o.originalData[mapping.orderId] ?? '').trim()).filter(Boolean))].join(', ');
         return asCell(h, cellValue(head, group.templateId, h));
       });
       rows.push({ rowData, orders: bucket });
@@ -744,6 +748,17 @@ export const InvoiceConverter: React.FC = () => {
       });
     });
     return { rows: out, nextNo: no };
+  };
+
+  /** 양식에서 주문 KEY(상품발주번호·상품주문번호)가 들어가는 열 번호들 */
+  const keyColsOf = (tpl: InvoiceTemplate) => tpl.headers
+    .map((h, i) => (mapping.orderId && (lookups[tpl.id]?.[h] ?? h) === mapping.orderId ? i : -1))
+    .filter(i => i >= 0);
+  /** 발주서 파일 바이트. KEY 가 여러 개 든 칸(묶음배송)은 노란색으로 칠한다 */
+  const orderFileBytes = (aoa: any[][], tpl: InvoiceTemplate) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), "Sheet1");
+    return paintCells(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), multiKeyCells(aoa, keyColsOf(tpl)));
   };
 
   const getProcessingData = async () => {
@@ -829,18 +844,16 @@ export const InvoiceConverter: React.FC = () => {
       const bundleLog: Record<string, any>[] = [];
       let bundleNo = 0;
 
-      fileGroups.forEach(group => {
+      for (const group of fileGroups.values()) {
          const tpl = templateMap.get(group.templateId);
-         if (!tpl) return;
+         if (!tpl) continue;
          const finalHeaders = (tpl.outputHeaders && tpl.outputHeaders.length > 0) ? tpl.outputHeaders : tpl.headers;
          const built = buildGroupRows(group, tpl);
          const log = bundleLogRows(group, tpl, built, bundleNo);
          bundleLog.push(...log.rows); bundleNo = log.nextNo;
          const dataRows = built.map(r => r.rowData);
-         const wb = XLSX.utils.book_new();
-         XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([finalHeaders, ...dataRows]), "Sheet1");
-         zip.file(`${datePath}/${group.supplier}/${group.fileName}.xlsx`, XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
-      });
+         zip.file(`${datePath}/${group.supplier}/${group.fileName}.xlsx`, await orderFileBytes([finalHeaders, ...dataRows], tpl));
+      }
 
       const summaryWb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(summaryWb, XLSX.utils.json_to_sheet(summaryRows(financialSummary)), "정산요약");
@@ -987,11 +1000,10 @@ export const InvoiceConverter: React.FC = () => {
                   newRows.forEach(accrue);
               }
 
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(finalAoA), "Sheet1");
+              const bytes = await orderFileBytes(finalAoA, tpl);   // 이어붙인 예전 줄의 묶음 KEY 칸도 다시 칠한다
               const fh = await supplierDir.getFileHandle(fileName, { create: true });
               const writable = await fh.createWritable();
-              await writable.write(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
+              await writable.write(bytes);
               await writable.close(); // 여기서 닫아야 'State cached' 에러 방지됨
           }
 

@@ -10,15 +10,18 @@ import { PROJECT_LABEL } from './project.ts';
 import type { Project } from './project.ts';
 
 export const COOP_SUPPLIER = '창원시축산농협';
-export const COOP_GROUPS = ['가전제품', '휴지·티슈', '라면', '세제', '햇반·쌀', '한우', '계란', '선물세트'];
+export const COOP_GROUPS = ['가전제품', '휴지·티슈', '라면', '세제', '햇반·쌀', '한우', '계란', '선물세트', '식품'];
 export const NO_GROUP = '품목군 미지정';
 const RAMEN_BOX = 40;   // 봉지라면 40봉 = 1박스
 export const APPLIANCE = '가전제품';
 
 type GroupSource = { coopGroup?: string; category?: string };
-/** 축협 품목군: 단가표에 지정한 값, 없으면 카테고리가 품목군 이름과 똑같을 때만 (K2 카테고리 '가전제품'). 이름으로 짐작하지 않는다. */
+/**
+ * 축협 품목군: 단가표에 지정한 값, 없으면 K2 카테고리가 '가전제품'일 때만 가전제품. 이름으로 짐작하지 않는다.
+ * (K2 카테고리 '식품'은 라면·선물세트·삼계탕까지 섞여 있어 품목군 '식품'으로 쓰지 않는다)
+ */
 export const coopGroupOf = (p?: GroupSource) =>
-  p?.coopGroup || (p?.category && COOP_GROUPS.includes(p.category) ? p.category : NO_GROUP);
+  p?.coopGroup || (p?.category === APPLIANCE ? APPLIANCE : NO_GROUP);
 
 /** 축협 가전제품은 발주서를 따로 낸다 */
 export const isCoopAppliance = (p: GroupSource & { supplierName?: string }) =>
