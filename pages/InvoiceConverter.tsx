@@ -89,6 +89,9 @@ const fileKeyOf = (p: Product) => {
   return { key: `${p.templateId}:::${fileName}`, fileName };
 };
 
+/** 발주서 제품명 끝의 주문자 표시를 뗀다: "곰탕 2팩_홍길동", "곰탕 2팩 보내는 사람_홍길동" → "곰탕 2팩" */
+const stripSenderSuffix = (name: string) => name.replace(/(\s*보내는 사람)?_[^_]*$/, '').trim();
+
 const trimAll = (arr: any[]) => arr.map(h => String(h ?? '').trim());
 const sameHeaders = (a: any[], b: any[]) => {
   const x = trimAll(a), y = trimAll(b);
@@ -386,6 +389,11 @@ export const InvoiceConverter: React.FC = () => {
 (SKU 열: ${mapping.sku})`);
       return;
     }
+    // 주문 KEY: 키토 = 상품발주번호, 다온 = 상품주문번호. 이 값이 발주서에 들어가야 송장번호를 원본 주문서에 되돌려 넣을 수 있다
+    const expectedKey = info.kito > 0 ? '상품발주번호' : info.daon > 0 ? '상품주문번호' : '';
+    if (expectedKey && mapping.orderId !== expectedKey && !window.confirm(
+      `주문 KEY 열이 "${mapping.orderId || '(지정 안 됨)'}" 입니다.\n${info.kito > 0 ? '키토' : '다온'} 주문서의 KEY 는 "${expectedKey}" 입니다.\n\n` +
+      `KEY 가 다르면 발주서의 송장번호를 원본 주문서에 맞춰 넣을 수 없습니다. 그래도 계속할까요?`)) return;
     setProjectInfo(info);
     setIsProcessing(true);
     try {
@@ -932,7 +940,12 @@ export const InvoiceConverter: React.FC = () => {
                   trimAll(finalHeaders).forEach((h, i) => { rec[h] = row[i]; });
                   return rec;
               };
-              const keyOf = (row: any[]) => keyCols.map(c => String(recordOf(row)[c] ?? '').trim()).join('|');
+              // 제품명 뒤의 주문자 표시(예전 " 보내는 사람_홍길동", 지금 "_홍길동")는 떼고 비교한다.
+              // 안 떼면 형식이 바뀐 날 이미 저장된 주문이 다른 주문으로 보여 한 번 더 들어간다.
+              const keyOf = (row: any[]) => keyCols.map(c => {
+                  const v = String(recordOf(row)[c] ?? '').trim();
+                  return c === productOutName ? stripSenderSuffix(v) : v;
+              }).join('|');
 
               // 묶음 행이면 합쳐진 주문 전부를 정산에 반영해야 금액이 맞는다
               const accrue = (nr: { orders: MatchedOrder[] }) => {
