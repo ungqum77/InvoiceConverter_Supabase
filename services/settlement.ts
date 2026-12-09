@@ -18,6 +18,8 @@ export interface SettleInput {
   shippingUnit?: number;
   /** 공급처가 실제로 청구한 택배 건수. 주면 수량 대신 이 건수로 택배비를 계산한다 */
   shippingCount?: number;
+  /** 도서산간·제주 추가 택배비 (한 줄에 한 번) */
+  shippingExtra?: number;
   vat: VatKind;
   marketFeeRate?: number; // %
   otherCost?: number;     // 개당
@@ -46,7 +48,7 @@ export const settleLine = (i: SettleInput): SettleResult => {
   const salesVat = vatOf(sales, i.vat);
   const hasCost = n(i.cost) > 0;
   const purchase = hasCost ? Math.round(n(i.cost) * qty) : null;
-  const shipping = Math.round(n(i.shippingUnit) * (i.shippingCount ?? qty));
+  const shipping = Math.round(n(i.shippingUnit) * (i.shippingCount ?? qty)) + Math.round(n(i.shippingExtra));
   const marketFee = Math.round(sales * n(i.marketFeeRate) / 100);
   const other = Math.round(n(i.otherCost) * qty);
   const profit = purchase === null ? null : sales - purchase - shipping - marketFee - other;

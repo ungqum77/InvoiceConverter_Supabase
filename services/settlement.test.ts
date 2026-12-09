@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
 import { settleLine, parseRound, readOrderPrices, vatOf } from './settlement.ts';
+import { isRemoteArea } from './remoteArea.ts';
+
+// 도서산간·제주: 택배비 3,500 × 2 + 5,000
+assert.equal(settleLine({ qty: 2, salesPrice: 10000, cost: 5000, shippingUnit: 3500, shippingExtra: 5000, vat: 'taxable' }).shipping, 12000);
+assert.equal(isRemoteArea('63100', ''), true);                     // 제주
+assert.equal(isRemoteArea('', '(40240) 경북 울릉군 울릉읍'), true); // 주소 안 우편번호
+assert.equal(isRemoteArea('', '제주특별자치도 제주시 연동'), true);
+assert.equal(isRemoteArea('54808', '(54808) 전북 전주시'), false);
+assert.equal(isRemoteArea('', '서울 중구 청파로'), false);
 
 // 문서 8번 테스트
 let r = settleLine({ qty: 1, salesPrice: 33000, cost: 26972, shippingUnit: 0, vat: 'taxable' }); // 화장지 24롤 키토

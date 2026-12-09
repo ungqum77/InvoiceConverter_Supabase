@@ -10,6 +10,7 @@ import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, no
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
 import { summarizeProjects, PROJECT_LABEL, classifyProject, supplierOn, SupplierHistoryEntry } from '../services/project';
 import { settleLine, parseRound, readOrderPrices, OrderPrice, SettleResult } from '../services/settlement';
+import { isRemoteArea, REMOTE_EXTRA } from '../services/remoteArea';
 import { detailRows, supplierSubtotals, checkRows, SettleLineIn, SheetRow, isCoopAppliance, APPLIANCE } from '../services/report';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -306,12 +307,19 @@ export const InvoiceConverter: React.FC = () => {
 
   /** 주문 한 줄의 정산. 판매가는 발주서·계산서 단가가 있으면 그것, 없으면 단가표 값 */
   const today = new Date().toISOString().slice(0, 10);
+  /** 주문서의 우편번호 열 (없으면 주소 안의 "(12345)" 로 판별) */
+  const zipHeader = useMemo(() => headers.find(h => h.includes('우편')) ?? '', [headers]);
+  const isRemoteOrder = (order: MatchedOrder) =>
+    isRemoteArea(zipHeader ? order.originalData[zipHeader] : '', mapping.address ? order.originalData[mapping.address] : '');
+
   const settlementOf = (order: MatchedOrder) => {
     const p = order.product!;
     const op = orderPrices.get(p.sku.trim().toUpperCase());
     const salesPrice = op?.unit ?? (p.salesPrice || 0);
     const line: SettleResult = settleLine({
       qty: order.quantity, salesPrice, cost: p.purchaseCost, shippingUnit: p.shippingCost,
+      // shortcut: 묶음배송으로 한 장이 된 주문도 줄마다 더한다. 묶음 도서산간 주문이 생기면 송장 단위로 바꾼다
+      shippingExtra: isRemoteOrder(order) ? REMOTE_EXTRA : 0,
       vat: p.vatType === 'exempt' ? 'exempt' : 'taxable', marketFeeRate: p.marketFeeRate, otherCost: p.otherCost,
     });
     const checks: string[] = [];
@@ -343,12 +351,13 @@ export const InvoiceConverter: React.FC = () => {
     const total = { sales: 0, salesVat: 0, purchase: 0, shipping: 0, fee: 0, other: 0, profit: 0, profitSales: 0, qty: 0 };
     const diffs = new Map<string, { sku: string; name: string; orderPrice: number; tablePrice: number; qty: number }>();
     const checks = new Map<string, { sku: string; name: string; reasons: string[]; qty: number }>();
-    let fromOrder = 0, lines = 0;
+    let fromOrder = 0, lines = 0, remote = 0;
     matchedData.forEach(o => {
       if (o.status !== 'matched' || !o.product) return;
       const s = settlementOf(o);
       lines++;
       if (s.priceSource === 'order') fromOrder++;
+      if (isRemoteOrder(o)) remote++;
       total.qty += s.line.qty; total.sales += s.line.sales; total.salesVat += s.line.salesVat;
       total.shipping += s.line.shipping; total.fee += s.line.marketFee; total.other += s.line.other;
       if (s.line.profit !== null) { total.purchase += s.line.purchase!; total.profit += s.line.profit; total.profitSales += s.line.sales; }
@@ -361,9 +370,9 @@ export const InvoiceConverter: React.FC = () => {
         c.qty += s.line.qty; checks.set(o.product.sku, c);
       }
     });
-    return { total, diffs: [...diffs.values()], checks: [...checks.values()], fromOrder, lines };
+    return { total, diffs: [...diffs.values()], checks: [...checks.values()], fromOrder, lines, remote };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchedData, orderPrices, history]);
+  }, [matchedData, orderPrices, history, zipHeader, mapping.address]);
 
   const processMatching = async () => {
     if (!mapping.sku || !mapping.productName || !mapping.orderer || !mapping.receiver) return;
@@ -1201,6 +1210,10 @@ export const InvoiceConverter: React.FC = () => {
                         </div>
                       </div>
                     </div>
+                    <p className="text-slate-500">
+                      도서산간·제주 주문 <b>{settlementView.remote}</b>줄 — 택배비에 줄마다 {wonText(REMOTE_EXTRA)} 더했습니다
+                      ({zipHeader ? `우편번호 열: ${zipHeader}` : mapping.address ? `주소 열: ${mapping.address}` : '주소 열이 없어 판별하지 못했습니다'}).
+                    </p>
                     {settlementView.checks.length > 0 && (
                       <p className="text-slate-500">구매비용·수익·수익률은 업체공급가가 있는 줄만 더했습니다. 아래 "단가 확인 필요" 줄은 매출에만 들어갑니다.</p>
                     )}
