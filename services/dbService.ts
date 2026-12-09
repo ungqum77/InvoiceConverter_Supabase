@@ -1,6 +1,7 @@
 
 import { supabase } from './supabase';
 import type { SupplierHistoryEntry } from './project';
+import type { Party } from './hometax/types';
 import { Product, InvoiceTemplate, UserProfile, Tier, ActivityLog, SalesRecord, AppSettings, AnalyticsEvent, BlogPost, UserGuide, Supplier, ProductGroup } from '../types';
 
 export type { AppSettings };
@@ -757,6 +758,18 @@ export const fetchRoundSalesRecords = async (): Promise<SalesRecord[]> => {
         out.push(...(data || []));
         if (!data || data.length < PAGE) break;
     }
+    return out;
+};
+
+/** 홈택스 일괄발급용 사업자 정보 (SUPPLIER = 미성상회, KITO·DAON = 공급받는자). migration-hometax-parties.sql */
+export const fetchHometaxParties = async (): Promise<Record<string, Party>> => {
+    const { data, error } = await supabase.from('hometax_parties').select('*');
+    if (error) throw error;
+    const out: Record<string, Party> = {};
+    (data || []).forEach((r: any) => {
+        out[r.role] = { bizNo: r.biz_no, subNo: r.sub_no ?? '', name: r.name, ceo: r.ceo, address: r.address ?? '',
+            bizType: r.biz_type ?? '', bizItem: r.biz_item ?? '', email1: r.email1 ?? '', email2: r.email2 ?? '' };
+    });
     return out;
 };
 

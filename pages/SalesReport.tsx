@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { Download, Printer, RefreshCw, AlertTriangle } from 'lucide-react';
 import { Button } from '../components/Button';
+import { HometaxPanel } from './HometaxPanel';
 import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
@@ -14,7 +15,7 @@ import {
  * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
  * 회차가 있는 정산 기록만 센다. 이미 저장된 금액을 그대로 쓰고 새 단가로 다시 계산하지 않는다.
  */
-type Tab = 'sum' | 'coop';
+type Tab = 'sum' | 'coop' | 'hometax';
 type ProjectFilter = 'ALL' | Project;
 
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -30,7 +31,7 @@ const saveBook = (sheets: [string, Record<string, unknown>[]][], fileName: strin
 export const SalesReport: React.FC = () => {
   const [tab, setTab] = useState<Tab>('sum');
   const [records, setRecords] = useState<SalesRecord[]>([]);
-  const [productInfo, setProductInfo] = useState(new Map<string, { coopGroup?: string; category?: string; ramenPacks?: number }>());
+  const [productInfo, setProductInfo] = useState(new Map<string, { coopGroup?: string; category?: string; ramenPacks?: number; name?: string; vatType?: string }>());
   const [loading, setLoading] = useState(true);
   const [project, setProject] = useState<ProjectFilter>('ALL');
   // 축협 보고서 범위: 회차 하나 또는 기간
@@ -43,7 +44,7 @@ export const SalesReport: React.FC = () => {
     try {
       const [recs, products] = await Promise.all([fetchRoundSalesRecords(), fetchProducts()]);
       setRecords(recs);
-      setProductInfo(new Map(products.map(p => [p.sku.trim().toUpperCase(), { coopGroup: p.coopGroup, category: p.category, ramenPacks: p.ramenPacks }])));
+      setProductInfo(new Map(products.map(p => [p.sku.trim().toUpperCase(), { coopGroup: p.coopGroup, category: p.category, ramenPacks: p.ramenPacks, name: p.name, vatType: p.vatType }])));
     } catch (e: any) { alert('불러오기 실패: ' + e.message); } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
@@ -103,7 +104,7 @@ export const SalesReport: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
-        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서']] as [Tab, string][]).map(([t, label]) => (
+        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일']] as [Tab, string][]).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 rounded-lg text-sm font-bold border ${tab === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>
         ))}
@@ -193,6 +194,8 @@ export const SalesReport: React.FC = () => {
           </div>
         </div>
       )}
+
+      {!loading && tab === 'hometax' && <HometaxPanel records={records} project={project} product={productInfo} />}
 
       {!loading && tab === 'coop' && (
         <div className="space-y-6">
