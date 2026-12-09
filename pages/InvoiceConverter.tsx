@@ -639,7 +639,7 @@ export const InvoiceConverter: React.FC = () => {
       orders.map(o => String(o.originalData[mapping.orderer] || '').trim()).filter(v => v && v !== rev),
     ));
     const senderSuffix = (senders: string[]) =>
-      senders.length > 0 ? ` 보내는 사람_${senders.join('/')}` : '';
+      senders.length > 0 ? `_${senders.join('/')}` : '';
     /** 양식에서 수취인 이름이 들어가는 열 — 보내는 사람이 다르면 이름 옆 괄호에 붙인다 */
     const isReceiverCol = (h: string) =>
       !!mapping.receiver && (lookups[group.templateId]?.[h] ?? h) === mapping.receiver;
