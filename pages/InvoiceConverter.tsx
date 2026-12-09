@@ -99,6 +99,7 @@ export const InvoiceConverter: React.FC = () => {
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fileName, setFileName] = useState('');
+  const [sheetInfo, setSheetInfo] = useState({ name: '', count: 1 });
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<InvoiceRow[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -184,6 +185,7 @@ export const InvoiceConverter: React.FC = () => {
       setOrderPrices(found.prices);
       setPriceNotes({ files: found.prices.size > 0 ? [file.name] : [], conflicts: found.conflicts });
       setRound(parseRound(file.name));
+      setSheetInfo({ name: wb.SheetNames[0], count: wb.SheetNames.length });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }) as any[][];
       if (data.length > 0) {
@@ -400,6 +402,34 @@ export const InvoiceConverter: React.FC = () => {
       skus: Array.from(bySku.entries()).sort((a, b) => b[1] - a[1]),
     };
   }, [matchedData, mapping.sku]);
+
+  /**
+   * 읽은 주문 줄이 모두 어디로 갔는지: 발주서 파일에 들어간 줄 + 빠진 줄(사유별) = 읽은 줄.
+   * 파일 묶는 기준은 getProcessingData 와 같다 (양식 + 공급처).
+   */
+  const fileReport = useMemo(() => {
+    const tplById = new Map<string, InvoiceTemplate>(templates.map(t => [t.id, t]));
+    const files = new Map<string, { supplier: string; template: string; orders: number; qty: number }>();
+    const out = { emptySku: 0, unregistered: 0, noTemplate: 0, missingTemplate: 0 };
+    let inFiles = 0;
+    matchedData.forEach(o => {
+      if (o.status !== 'matched' || !o.product) {
+        if (String(o.originalData[mapping.sku] ?? '').trim()) out.unregistered++; else out.emptySku++;
+        return;
+      }
+      const p = o.product;
+      if (!p.templateId) { out.noTemplate++; return; }
+      const tpl = tplById.get(p.templateId);
+      if (templates.length > 0 && !tpl) { out.missingTemplate++; return; }
+      inFiles++;
+      const key = `${p.templateId}:::${p.supplierName.replace(/[\\/:*?"<>|]/g, '-')}`;
+      const f = files.get(key) ?? { supplier: p.supplierName, template: tpl?.name ?? '', orders: 0, qty: 0 };
+      f.orders++; f.qty += o.quantity; files.set(key, f);
+    });
+    const left = out.emptySku + out.unregistered + out.noTemplate + out.missingTemplate;
+    return { total: matchedData.length, inFiles, left, out, ok: inFiles + left === matchedData.length,
+      files: [...files.values()].sort((a, b) => b.orders - a.orders) };
+  }, [matchedData, templates, mapping.sku]);
 
   /** 제품은 찾았지만 송장 양식이 지정되지 않아 파일이 안 만들어지는 경우 */
   const noTemplateProducts = useMemo(() => {
@@ -1003,7 +1033,52 @@ export const InvoiceConverter: React.FC = () => {
                         {PROJECT_LABEL[projectInfo.project]} 발주서
                       </span>
                     )}
-                    <p className="text-xs text-slate-500">총 {matchedData.length}건 중 <b className="text-slate-700">{matchedData.filter(d => d.status === 'matched').length}건</b> 변환 성공{unmatchedInfo.count > 0 && <span className="text-red-500"> · {unmatchedInfo.count}건 실패</span>}</p>
+                </div>
+                <div className={`rounded-lg border p-4 mb-6 text-xs ${fileReport.left > 0 ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
+                  <p className="text-slate-600 mb-2">
+                    <b>{fileName}</b> 의 첫 시트 <b>"{sheetInfo.name}"</b> 에서 주문 <b className="text-slate-900">{fileReport.total}줄</b>을 읽었습니다.
+                    {sheetInfo.count > 1 && <span className="text-slate-400"> (다른 시트 {sheetInfo.count - 1}개는 주문으로 읽지 않습니다)</span>}
+                  </p>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <div className="bg-white rounded border p-2">
+                      <div className="text-slate-500">발주서 파일에 들어간 주문</div>
+                      <div className="text-lg font-bold text-green-700">{fileReport.inFiles}줄 <span className="text-xs text-slate-500">· 파일 {fileReport.files.length}개</span></div>
+                    </div>
+                    <div className="bg-white rounded border p-2">
+                      <div className="text-slate-500">빠진 주문</div>
+                      <div className={`text-lg font-bold ${fileReport.left > 0 ? 'text-red-600' : 'text-slate-400'}`}>{fileReport.left}줄</div>
+                      {fileReport.left > 0 && (
+                        <div className="text-[11px] text-red-700 space-y-0.5 mt-1">
+                          {fileReport.out.emptySku > 0 && <div>SKU 칸이 비어 있음: {fileReport.out.emptySku}줄</div>}
+                          {fileReport.out.unregistered > 0 && <div>제품으로 등록되지 않은 SKU: {fileReport.out.unregistered}줄</div>}
+                          {fileReport.out.noTemplate > 0 && <div>제품에 송장 양식이 지정되지 않음: {fileReport.out.noTemplate}줄</div>}
+                          {fileReport.out.missingTemplate > 0 && <div>지정된 송장 양식이 지워짐: {fileReport.out.missingTemplate}줄</div>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <p className={`mt-2 font-bold ${fileReport.ok ? 'text-green-700' : 'text-red-700'}`}>
+                    {fileReport.ok
+                      ? `확인: 들어간 ${fileReport.inFiles}줄 + 빠진 ${fileReport.left}줄 = 읽은 ${fileReport.total}줄`
+                      : `합계가 맞지 않습니다: ${fileReport.inFiles} + ${fileReport.left} ≠ ${fileReport.total}. 이 화면을 캡처해 알려 주세요.`}
+                  </p>
+                  {fileReport.files.length > 0 && (
+                    <table className="w-full mt-3 bg-white rounded border text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500"><tr>
+                        <th className="text-left px-2 py-1">공급처 파일</th><th className="text-left px-2 py-1">송장 양식</th>
+                        <th className="text-right px-2 py-1">주문 줄</th><th className="text-right px-2 py-1">수량</th>
+                      </tr></thead>
+                      <tbody>
+                        {fileReport.files.map(f => (
+                          <tr key={f.supplier + f.template} className="border-t">
+                            <td className="px-2 py-1 font-bold">{f.supplier}</td><td className="px-2 py-1 text-slate-500">{f.template}</td>
+                            <td className="px-2 py-1 text-right font-mono">{f.orders}</td><td className="px-2 py-1 text-right font-mono">{f.qty}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <p className="mt-2 text-[11px] text-slate-500">묶음배송을 켜면 송장 장수는 줄지만, 주문 줄은 빠지지 않고 모두 파일에 들어갑니다.</p>
                 </div>
                 {unmatchedInfo.count > 0 && (
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
