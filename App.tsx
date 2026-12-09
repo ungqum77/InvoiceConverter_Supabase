@@ -8,6 +8,7 @@ import { ProductManagement } from './pages/ProductManagement';
 import { InvoiceConverter } from './pages/InvoiceConverter';
 import { SalesCRM } from './pages/SalesCRM';
 import { PriceTable } from './pages/PriceTable';
+import { SalesReport } from './pages/SalesReport';
 import { Auth } from './pages/Auth';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { InvoiceMatcher } from './pages/InvoiceMatcher';
@@ -162,6 +163,7 @@ const App: React.FC = () => {
                     <Route path="/convert" element={<AdminOnly><InvoiceConverter /></AdminOnly>} />
                     <Route path="/crm" element={<AdminOnly><SalesCRM /></AdminOnly>} />
                     <Route path="/prices" element={<AdminOnly><PriceTable /></AdminOnly>} />
+                    <Route path="/report" element={<AdminOnly><SalesReport /></AdminOnly>} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/admin/match" element={<InvoiceMatcher />} />
                     <Route path="/blog" element={<BlogList />} />

@@ -744,6 +744,22 @@ export const fetchSalesRecords = async (startDate: string, endDate: string): Pro
     return data || [];
 };
 
+/** 회차가 있는 정산 기록 전부 (누적 화면·축협 보고서). 응답이 1000행에서 잘리므로 나눠 받는다. */
+export const fetchRoundSalesRecords = async (): Promise<SalesRecord[]> => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+    const out: SalesRecord[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from('sales_records').select('*').eq('user_id', user.id)
+            .not('round_name', 'is', null).order('order_date').order('id').range(from, from + PAGE - 1);
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < PAGE) break;
+    }
+    return out;
+};
+
 export const deleteSalesRecords = async (ids: string[]) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');

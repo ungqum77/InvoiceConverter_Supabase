@@ -7,27 +7,31 @@ import { classifyProject, PROJECT_LABEL } from './project.ts';
 
 export type PriceField =
   | 'name' | 'spec' | 'category' | 'vatType' | 'supplierName'
-  | 'salesPrice' | 'purchaseCost' | 'shippingCost' | 'counterpartSku' | 'note';
+  | 'salesPrice' | 'purchaseCost' | 'shippingCost' | 'counterpartSku' | 'note' | 'coopGroup' | 'ramenPacks';
 
 export const FIELD_LABEL: Record<PriceField, string> = {
   name: '제품명', spec: '규격·옵션', category: '카테고리', vatType: '과세', supplierName: '공급처',
   salesPrice: '판매가', purchaseCost: '업체공급가', shippingCost: '택배비', counterpartSku: '상대 SKU', note: '비고',
+  coopGroup: '축협 품목군', ramenPacks: '라면 봉수',
 };
 
 /** 표시용 항목은 기본으로 반영, 금액·공급처·과세·제품명은 사용자가 골라야 반영 */
 export const DEFAULT_APPLY: Record<PriceField, boolean> = {
   name: false, spec: true, category: true, vatType: false, supplierName: false,
   salesPrice: false, purchaseCost: false, shippingCost: false, counterpartSku: true, note: true,
+  coopGroup: true, ramenPacks: true,
 };
 
-const MONEY: PriceField[] = ['salesPrice', 'purchaseCost', 'shippingCost'];
+const MONEY: PriceField[] = ['salesPrice', 'purchaseCost', 'shippingCost', 'ramenPacks'];
+/** DB 단가표 항목(migration-stage1) — 마이그레이션 전에는 반영하지 않는다 */
+export const META_FIELDS: PriceField[] = ['spec', 'category', 'counterpartSku', 'note', 'coopGroup', 'ramenPacks'];
 
 /** 머리글 이름 → 항목. 앞부분 일치로 찾는다 ('판매가(원)', '다온 SKU' 등) */
 const HEADER_MATCH: [string, PriceField | 'sku'][] = [
   ['sku', 'sku'], ['제품명', 'name'], ['규격', 'spec'], ['카테고리', 'category'], ['과세', 'vatType'],
   ['공급처', 'supplierName'], ['판매가중', '' as any], ['판매가', 'salesPrice'], ['업체공급가', 'purchaseCost'],
   ['택배비', 'shippingCost'], ['다온sku', 'counterpartSku'], ['키토sku', 'counterpartSku'], ['상대sku', 'counterpartSku'],
-  ['확인필요', 'note'], ['비고', 'note'],
+  ['확인필요', 'note'], ['비고', 'note'], ['축협품목군', 'coopGroup'], ['품목군', 'coopGroup'], ['라면봉수', 'ramenPacks'],
 ];
 const norm = (v: unknown) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
 
@@ -90,7 +94,7 @@ export const diffPriceTable = (rows: PriceRow[], products: Product[]) => {
 
 export const PRICE_HEADERS = [
   'SKU', '프로젝트', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가(원)', '업체공급가(원)', '택배비(원)',
-  '개당 수익(원)', '수익률', '판매가 중 부가세(원)', '상대 SKU', '비고', '점검(읽지 않음)',
+  '개당 수익(원)', '수익률', '판매가 중 부가세(원)', '상대 SKU', '비고', '축협 품목군', '라면 봉수', '점검(읽지 않음)',
 ];
 
 /** 개당 수익 = 판매가 − 업체공급가 − 택배비. 업체공급가가 없으면 비운다. */
@@ -122,7 +126,8 @@ export const buildPriceTableAoa = (products: Product[], title: string): unknown[
       p.vatType === 'exempt' ? '면세' : '과세', p.supplierName ?? '',
       p.salesPrice || 0, p.purchaseCost || '', p.shippingCost || 0,
       profit ?? '', profit !== undefined && p.salesPrice ? Math.round((profit / p.salesPrice) * 1000) / 1000 : '',
-      salesVatOf(p.salesPrice || 0, p.vatType), p.counterpartSku ?? '', p.note ?? '', priceIssues(p).join(' / '),
+      salesVatOf(p.salesPrice || 0, p.vatType), p.counterpartSku ?? '', p.note ?? '',
+      p.coopGroup ?? '', p.ramenPacks ?? '', priceIssues(p).join(' / '),
     ];
   }),
 ];

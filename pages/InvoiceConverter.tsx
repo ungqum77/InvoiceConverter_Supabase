@@ -10,6 +10,7 @@ import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, no
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
 import { summarizeProjects, PROJECT_LABEL, classifyProject, supplierOn, SupplierHistoryEntry } from '../services/project';
 import { settleLine, parseRound, readOrderPrices, OrderPrice, SettleResult } from '../services/settlement';
+import { detailRows, supplierSubtotals, checkRows, SettleLineIn, SheetRow, isCoopAppliance, APPLIANCE } from '../services/report';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -66,6 +67,26 @@ const summaryRows = (summary: Record<string, SupplierSettlement>) =>
     '지급액(부가세포함)': s.total,
     '결제조건': s.paymentTerms || '',
   }));
+
+/** 정산요약 파일에 정산내역·공급처별 정산·단가 확인 필요 시트를 붙인다 */
+const appendSettleSheets = (wb: XLSX.WorkBook, detail: SheetRow[], checks: SheetRow[]) => {
+  if (detail.length === 0) return;
+  const d = XLSX.utils.json_to_sheet(detail);
+  d['!cols'] = [6, 8, 8, 14, 16, 36, 6, 10, 11, 10, 11, 9, 9, 10, 7, 20].map(wch => ({ wch }));
+  XLSX.utils.book_append_sheet(wb, d, '정산내역');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(supplierSubtotals(detail)), '공급처별 정산');
+  if (checks.length > 0) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(checks), '단가 확인 필요');
+};
+
+/**
+ * 발주서 파일 하나 = 양식 + 공급처. 축협 가전제품은 같은 공급처라도 따로 낸다 (공급처_가전제품.xlsx).
+ * 결과 대조 화면(fileReport)과 실제 파일 만들기(getProcessingData)가 같이 쓴다.
+ */
+const fileKeyOf = (p: Product) => {
+  const safe = p.supplierName.replace(/[\\/:*?"<>|]/g, '-');
+  const fileName = isCoopAppliance(p) ? `${safe}_${APPLIANCE}` : safe;
+  return { key: `${p.templateId}:::${fileName}`, fileName };
+};
 
 const trimAll = (arr: any[]) => arr.map(h => String(h ?? '').trim());
 const sameHeaders = (a: any[], b: any[]) => {
@@ -306,6 +327,18 @@ export const InvoiceConverter: React.FC = () => {
     };
   };
 
+  /** 정산요약 엑셀용 줄. 제품명은 단가표 이름 (옵션 이름이 아니라) */
+  const settleLinesOf = (orders: MatchedOrder[]): SettleLineIn[] => orders
+    .filter(o => o.status === 'matched' && o.product)
+    .map(o => {
+      const s = settlementOf(o);
+      return {
+        project: classifyProject(o.product!.sku), roundName: round.roundName.trim(), roundSeq: round.roundSeq.trim(),
+        supplier: s.settleSupplier || '', sku: o.product!.sku, name: o.product!.name,
+        salesPrice: s.salesPrice, line: s.line, checks: s.checks,
+      };
+    });
+
   const settlementView = useMemo(() => {
     const total = { sales: 0, salesVat: 0, purchase: 0, shipping: 0, fee: 0, other: 0, profit: 0, profitSales: 0, qty: 0 };
     const diffs = new Map<string, { sku: string; name: string; orderPrice: number; tablePrice: number; qty: number }>();
@@ -422,8 +455,8 @@ export const InvoiceConverter: React.FC = () => {
       const tpl = tplById.get(p.templateId);
       if (templates.length > 0 && !tpl) { out.missingTemplate++; return; }
       inFiles++;
-      const key = `${p.templateId}:::${p.supplierName.replace(/[\\/:*?"<>|]/g, '-')}`;
-      const f = files.get(key) ?? { supplier: p.supplierName, template: tpl?.name ?? '', orders: 0, qty: 0 };
+      const { key, fileName } = fileKeyOf(p);
+      const f = files.get(key) ?? { supplier: fileName, template: tpl?.name ?? '', orders: 0, qty: 0 };
       f.orders++; f.qty += o.quantity; files.set(key, f);
     });
     const left = out.emptySku + out.unregistered + out.noTemplate + out.missingTemplate;
@@ -736,9 +769,8 @@ export const InvoiceConverter: React.FC = () => {
                    order_date: new Date().toISOString()
                });
            }
-           const safeName = product.supplierName.replace(/[\\/:*?"<>|]/g, '-');
-           const key = `${product.templateId}:::${safeName}`;
-           if (!fileGroups.has(key)) fileGroups.set(key, { fileName: safeName, templateId: product.templateId, orders: [], supplier: product.supplierName });
+           const { key, fileName } = fileKeyOf(product);
+           if (!fileGroups.has(key)) fileGroups.set(key, { fileName, templateId: product.templateId, orders: [], supplier: product.supplierName });
            fileGroups.get(key)?.orders.push(order);
         }
       });
@@ -795,6 +827,8 @@ export const InvoiceConverter: React.FC = () => {
 
       const summaryWb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(summaryWb, XLSX.utils.json_to_sheet(summaryRows(financialSummary)), "정산요약");
+      const zipLines = settleLinesOf([...fileGroups.values()].flatMap(g => g.orders));
+      appendSettleSheets(summaryWb, detailRows(zipLines), checkRows(zipLines));
       // 합쳐진 건이 있을 때만 붙인다. 없으면 빈 시트가 생겨 헷갈린다.
       if (bundleLog.length > 0) {
         const logWs = XLSX.utils.json_to_sheet(bundleLog);
@@ -834,6 +868,16 @@ export const InvoiceConverter: React.FC = () => {
                   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 }) as any[][];
               } catch (e) { return null; }
           };
+
+          /** 같은 날 정산요약 파일에 이미 있는 시트를 읽어 이어붙인다 */
+          const readSheetRows = async (dirHandle: any, fileName: string, sheet: string): Promise<SheetRow[]> => {
+              try {
+                  const file = await (await dirHandle.getFileHandle(fileName)).getFile();
+                  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+                  return wb.Sheets[sheet] ? XLSX.utils.sheet_to_json(wb.Sheets[sheet], { defval: '' }) as SheetRow[] : [];
+              } catch (e) { return []; }
+          };
+          const accruedOrders: MatchedOrder[] = [];
 
           const folderBundleLog: Record<string, any>[] = [];
           let folderBundleNo = 0;
@@ -885,6 +929,7 @@ export const InvoiceConverter: React.FC = () => {
               const accrue = (nr: { orders: MatchedOrder[] }) => {
                   nr.orders.forEach(order => {
                       if (!order.product) return;
+                      accruedOrders.push(order);
                       const { purchase } = purchaseOf(order);
                       const sup = supplierOf(order.product);
                       const acc = incremental[group.supplier] || (incremental[group.supplier] = emptySettlement(sup?.paymentTerms || ''));
@@ -930,11 +975,14 @@ export const InvoiceConverter: React.FC = () => {
 
           let summaryFileName = `00_정산요약_${now.getDate()}.xlsx`;
           const existingSummary = await readExcelData(targetDir, summaryFileName);
+          let prevDetail: SheetRow[] = [], prevChecks: SheetRow[] = [];
           const merged: Record<string, SupplierSettlement> = {};
           Object.entries(incremental).forEach(([sup, s]) => { merged[sup] = { ...s }; });
 
           if (existingSummary && existingSummary.length > 0) {
               if (sameHeaders(existingSummary[0], SUMMARY_COLUMNS as unknown as any[])) {
+                  prevDetail = await readSheetRows(targetDir, summaryFileName, '정산내역');
+                  prevChecks = await readSheetRows(targetDir, summaryFileName, '단가 확인 필요');
                   existingSummary.slice(1).forEach(r => {
                       const name = String(r[0] ?? '').trim();
                       if (!name) return;
@@ -955,6 +1003,8 @@ export const InvoiceConverter: React.FC = () => {
 
           const sWb = XLSX.utils.book_new();
           XLSX.utils.book_append_sheet(sWb, XLSX.utils.json_to_sheet(summaryRows(merged)), "정산요약");
+          const folderLines = settleLinesOf(accruedOrders);
+          appendSettleSheets(sWb, [...prevDetail, ...detailRows(folderLines)], [...prevChecks, ...checkRows(folderLines)]);
           if (folderBundleLog.length > 0) {
             const logWs = XLSX.utils.json_to_sheet(folderBundleLog);
             logWs['!cols'] = [{ wch: 8 }, { wch: 8 }, { wch: 6 }, { wch: 16 }, { wch: 14 }, { wch: 12 }, { wch: 14 },

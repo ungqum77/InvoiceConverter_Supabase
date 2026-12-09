@@ -1,0 +1,279 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { Download, Printer, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Button } from '../components/Button';
+import { SalesRecord } from '../types';
+import { fetchRoundSalesRecords, fetchProducts } from '../services/dbService';
+import { PROJECT_LABEL, Project } from '../services/project';
+import {
+  byRound, byProduct, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopSheetRows, NO_GROUP,
+} from '../services/report';
+
+/**
+ * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
+ * 회차가 있는 정산 기록만 센다. 이미 저장된 금액을 그대로 쓰고 새 단가로 다시 계산하지 않는다.
+ */
+type Tab = 'sum' | 'coop';
+type ProjectFilter = 'ALL' | Project;
+
+const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
+const pct = (profit: number, sales: number) => (sales ? `${((profit / sales) * 100).toFixed(1)}%` : '');
+const today = () => new Date().toISOString().slice(0, 10);
+
+const saveBook = (sheets: [string, Record<string, unknown>[]][], fileName: string) => {
+  const wb = XLSX.utils.book_new();
+  sheets.forEach(([name, rows]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name));
+  XLSX.writeFile(wb, fileName);
+};
+
+export const SalesReport: React.FC = () => {
+  const [tab, setTab] = useState<Tab>('sum');
+  const [records, setRecords] = useState<SalesRecord[]>([]);
+  const [productInfo, setProductInfo] = useState(new Map<string, { coopGroup?: string; category?: string; ramenPacks?: number }>());
+  const [loading, setLoading] = useState(true);
+  const [project, setProject] = useState<ProjectFilter>('ALL');
+  // 축협 보고서 범위: 회차 하나 또는 기간
+  const [coopRound, setCoopRound] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const [recs, products] = await Promise.all([fetchRoundSalesRecords(), fetchProducts()]);
+      setRecords(recs);
+      setProductInfo(new Map(products.map(p => [p.sku.trim().toUpperCase(), { coopGroup: p.coopGroup, category: p.category, ramenPacks: p.ramenPacks }])));
+    } catch (e: any) { alert('불러오기 실패: ' + e.message); } finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const filtered = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
+  const rounds = useMemo(() => byRound(filtered), [filtered]);
+  const products = useMemo(() => byProduct(filtered), [filtered]);
+  const total = useMemo(() => rounds.reduce((a, r) => ({
+    qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping,
+    other: a.other + r.other, profit: a.profit + r.profit, missing: a.missing + r.missing,
+  }), { qty: 0, sales: 0, purchase: 0, shipping: 0, other: 0, profit: 0, missing: 0 }), [rounds]);
+  const chart = rounds.map(r => ({ name: `${PROJECT_LABEL[r.project as Project] ?? r.project} ${r.round}`, 매출: r.sales, 수익: r.profit }));
+
+  // ── 축협
+  const roundOptions = useMemo(() => [...new Set(filtered.map(r => `${r.project}|${roundLabel(r)}`))], [filtered]);
+  const coop = useMemo(() => coopRows(filtered.filter(r => {
+    if (coopRound && `${r.project}|${roundLabel(r)}` !== coopRound) return false;
+    const d = String(r.order_date || '').slice(0, 10);
+    return (!from || d >= from) && (!to || d <= to);
+  }), productInfo), [filtered, coopRound, from, to, productInfo]);
+  const groups = useMemo(() => coopGroupTotals(coop), [coop]);
+  const months = useMemo(() => coopMonthly(coop), [coop]);
+  const coopTotal = coop.reduce((a, r) => ({ qty: a.qty + r.qty, amount: a.amount + r.amount, boxes: a.boxes + (r.ramenBoxes ?? 0) }), { qty: 0, amount: 0, boxes: 0 });
+  const noGroup = [...new Set(coop.filter(r => r.group === NO_GROUP).map(r => r.sku))];
+  const coopScope = coopRound ? coopRound.split('|').map((v, i) => (i === 0 ? PROJECT_LABEL[v as Project] ?? v : v)).join(' ')
+    : from || to ? `${from || '처음'} ~ ${to || '지금'}` : '전체 기간';
+
+  const downloadSum = () => saveBook([
+    ['회차별', [...rounds.map(r => ({
+      '프로젝트': PROJECT_LABEL[r.project as Project] ?? r.project, '회차': r.round, '날짜': r.firstDate, '수량': r.qty, '매출': r.sales,
+      '구매비용': r.purchase, '택배비': r.shipping, '수수료·기타': r.other, '수익': r.profit, '수익률': pct(r.profit, r.sales), '수익 빠진 줄': r.missing || '',
+    })), { '프로젝트': '합계', '수량': total.qty, '매출': total.sales, '구매비용': total.purchase, '택배비': total.shipping, '수수료·기타': total.other, '수익': total.profit, '수익률': pct(total.profit, total.sales), '수익 빠진 줄': total.missing || '' }]],
+    ['제품별', products.map(p => ({
+      '프로젝트': PROJECT_LABEL[p.project as Project] ?? p.project, 'SKU': p.sku, '제품명': p.name, '누적 수량': p.qty, '매출': p.sales, '수익': p.profit, '수익 빠진 줄': p.missing || '',
+    }))],
+  ], `누적판매수익_${project === 'ALL' ? '전체' : PROJECT_LABEL[project]}_${today()}.xlsx`);
+
+  // 축협에 그대로 내는 파일: 판매가·매출·수익 열이 없다
+  const downloadCoop = () => saveBook([
+    ['축협 보고', [...coopSheetRows(coop), { '날짜': '합계', '수량': coopTotal.qty, '라면 박스(40봉)': coopTotal.boxes || '', '축협 금액': coopTotal.amount }]],
+    ['품목군별 소계', groups.map(g => ({ '품목군': g.group, '수량': g.qty, '라면 박스(40봉)': g.ramenBoxes || '', '축협 금액': g.amount }))],
+    ['월별 합계', months.map(m => ({ '월': m.month, '수량': m.qty, '축협 금액': m.amount }))],
+  ], `창원시축산농협_보고_${coopScope.replace(/[\\/:*?"<>|~ ]+/g, '_')}.xlsx`);
+
+  const th = 'px-2 py-2 text-left font-bold whitespace-nowrap';
+  const td = 'px-2 py-1.5 border-b border-slate-100 whitespace-nowrap';
+  const num = `${td} text-right tabular-nums`;
+
+  return (
+    <div className="max-w-[1400px] mx-auto px-4 py-8 min-h-screen">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6 print:hidden">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">판매·수익 보고</h1>
+          <p className="text-sm text-slate-500 mt-1">회차가 있는 정산 기록만 셉니다. 저장할 때의 단가를 그대로 쓰고 다시 계산하지 않습니다.</p>
+        </div>
+        <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={load}>새로고침</Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
+        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서']] as [Tab, string][]).map(([t, label]) => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`px-4 py-2 rounded-lg text-sm font-bold border ${tab === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>
+        ))}
+        <span className="mx-2 h-6 w-px bg-slate-200" />
+        {(['ALL', 'KITO', 'DAON'] as ProjectFilter[]).map(f => (
+          <button key={f} onClick={() => { setProject(f); setCoopRound(''); }}
+            className={`px-3 py-1.5 rounded-lg text-sm font-bold border ${project === f ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>
+            {f === 'ALL' ? '전체' : PROJECT_LABEL[f]}
+          </button>
+        ))}
+      </div>
+
+      {loading && <div className="p-10 text-center text-slate-400">불러오는 중…</div>}
+
+      {!loading && tab === 'sum' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {[['판매 수량', `${won(total.qty)}개`], ['매출', `${won(total.sales)}원`], ['구매비용', `${won(total.purchase)}원`],
+              ['택배비', `${won(total.shipping)}원`], ['수익', `${won(total.profit)}원 (${pct(total.profit, total.sales)})`]].map(([k, v]) => (
+              <div key={k} className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="text-xs text-slate-500">{k}</div><div className="text-lg font-bold text-slate-900 mt-1">{v}</div>
+              </div>
+            ))}
+          </div>
+          {total.missing > 0 && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-center gap-2">
+              <AlertTriangle size={14} /> 업체공급가를 몰라 수익을 계산하지 못한 줄 {total.missing}개는 구매비용·수익에서 뺐습니다.
+            </div>
+          )}
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <div className="font-bold text-slate-800 mb-3">회차별 매출·수익</div>
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chart}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                  <YAxis tickFormatter={v => `${Math.round(v / 10000).toLocaleString()}만`} tick={{ fontSize: 11 }} width={60} />
+                  <Tooltip formatter={(v: number) => `${won(v)}원`} />
+                  <Legend />
+                  <Bar dataKey="매출" fill="#94a3b8" />
+                  <Bar dataKey="수익" fill="#2563eb" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <div className="flex items-center justify-between p-4">
+              <div className="font-bold text-slate-800">회차별</div>
+              <Button size="sm" icon={<Download size={14} />} onClick={downloadSum} disabled={!rounds.length}>엑셀 내려받기</Button>
+            </div>
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-slate-500"><tr>
+                {['프로젝트', '회차', '날짜', '수량', '매출', '구매비용', '택배비', '수수료·기타', '수익', '수익률', '수익 빠진 줄'].map(h => <th key={h} className={th}>{h}</th>)}
+              </tr></thead>
+              <tbody>
+                {rounds.map(r => (
+                  <tr key={`${r.project}|${r.round}`}>
+                    <td className={td}>{PROJECT_LABEL[r.project as Project] ?? r.project}</td><td className={td}>{r.round}</td><td className={td}>{r.firstDate}</td>
+                    <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td><td className={num}>{won(r.purchase)}</td>
+                    <td className={num}>{won(r.shipping)}</td><td className={num}>{won(r.other)}</td><td className={`${num} font-bold`}>{won(r.profit)}</td>
+                    <td className={num}>{pct(r.profit, r.sales)}</td><td className={`${num} text-amber-700`}>{r.missing || ''}</td>
+                  </tr>
+                ))}
+                {rounds.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <div className="p-4 font-bold text-slate-800">제품별 누적 판매량</div>
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-slate-500"><tr>
+                {['프로젝트', 'SKU', '제품명', '누적 수량', '매출', '수익'].map(h => <th key={h} className={th}>{h}</th>)}
+              </tr></thead>
+              <tbody>
+                {products.map(p => (
+                  <tr key={p.sku}>
+                    <td className={td}>{PROJECT_LABEL[p.project as Project] ?? p.project}</td><td className={`${td} font-mono`}>{p.sku}</td>
+                    <td className={`${td} whitespace-normal`}>{p.name}</td><td className={`${num} font-bold`}>{won(p.qty)}</td>
+                    <td className={num}>{won(p.sales)}</td><td className={num}>{won(p.profit)}{p.missing ? ' *' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {!loading && tab === 'coop' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <select value={coopRound} onChange={e => setCoopRound(e.target.value)} className="border rounded-lg px-3 py-1.5 text-sm">
+              <option value="">회차 전체</option>
+              {roundOptions.map(k => { const [p, r] = k.split('|'); return <option key={k} value={k}>{PROJECT_LABEL[p as Project] ?? p} {r}</option>; })}
+            </select>
+            <span className="text-sm text-slate-500 ml-2">기간</span>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="border rounded-lg px-2 py-1 text-sm" />
+            <span className="text-slate-400">~</span>
+            <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border rounded-lg px-2 py-1 text-sm" />
+            <div className="ml-auto flex gap-2">
+              <Button variant="secondary" size="sm" icon={<Printer size={14} />} onClick={() => window.print()} disabled={!coop.length}>인쇄</Button>
+              <Button size="sm" icon={<Download size={14} />} onClick={downloadCoop} disabled={!coop.length}>엑셀 내려받기</Button>
+            </div>
+          </div>
+
+          {noGroup.length > 0 && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm print:hidden">
+              <div className="flex items-center gap-1.5 font-bold"><AlertTriangle size={14} /> 품목군이 지정되지 않은 제품 {noGroup.length}개 — "{NO_GROUP}"로 모았습니다.</div>
+              <div className="mt-1">단가표 화면의 "축협 품목군"·"라면 봉수" 칸에서 지정하세요. 제품명으로 짐작해 채우지 않습니다.</div>
+              <div className="font-mono text-xs mt-1">{noGroup.join(', ')}</div>
+            </div>
+          )}
+
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">창원시축산농협 판매 보고</h2>
+            <p className="text-sm text-slate-500">{PROJECT_LABEL[project as Project] ?? '키토·다온'} · {coopScope} · 축협 금액 = 수량 × 업체공급가 (택배비 제외)</p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+              <div className="p-3 font-bold text-slate-800">품목군별 소계</div>
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-slate-500"><tr>{['품목군', '수량', '라면 박스(40봉)', '축협 금액'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {groups.map(g => (
+                    <tr key={g.group}><td className={td}>{g.group}</td><td className={num}>{won(g.qty)}</td>
+                      <td className={num}>{g.ramenBoxes ? g.ramenBoxes.toLocaleString('ko-KR') : ''}</td><td className={num}>{won(g.amount)}</td></tr>
+                  ))}
+                  <tr className="font-bold"><td className={td}>합계</td><td className={num}>{won(coopTotal.qty)}</td>
+                    <td className={num}>{coopTotal.boxes ? coopTotal.boxes.toLocaleString('ko-KR') : ''}</td><td className={num}>{won(coopTotal.amount)}</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="bg-white rounded-xl border border-slate-200 p-3">
+              <div className="font-bold text-slate-800 mb-2">월별 합계</div>
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={months.map(m => ({ name: m.month, '축협 금액': m.amount }))}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                    <YAxis tickFormatter={v => `${Math.round(v / 10000).toLocaleString()}만`} tick={{ fontSize: 11 }} width={60} />
+                    <Tooltip formatter={(v: number) => `${won(v)}원`} />
+                    <Bar dataKey="축협 금액" fill="#16a34a" isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-slate-500"><tr>
+                {['날짜', '프로젝트', '회차', '품목군', '제품명', '수량', '라면 박스', '업체공급가', '축협 금액'].map(h => <th key={h} className={th}>{h}</th>)}
+              </tr></thead>
+              <tbody>
+                {coop.map((r, i) => (
+                  <tr key={i}>
+                    <td className={td}>{r.date}</td><td className={td}>{r.project}</td><td className={td}>{r.round}</td><td className={td}>{r.group}</td>
+                    <td className={`${td} whitespace-normal`}>{r.name}</td><td className={num}>{won(r.qty)}</td>
+                    <td className={num}>{r.ramenBoxes ?? ''}</td><td className={num}>{won(r.unitCost)}</td><td className={num}>{won(r.amount)}</td>
+                  </tr>
+                ))}
+                {coop.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-slate-400">이 범위에 축협 정산 기록이 없습니다.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle, Table2 } from 'lucide-react';
+import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle, Table2, BarChart3 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './Button';
 
@@ -45,7 +45,7 @@ export const Navbar: React.FC = () => {
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
 
   return (
-    <nav className="sticky top-0 z-[100] w-full bg-white border-b border-slate-200 shadow-sm">
+    <nav className="print:hidden sticky top-0 z-[100] w-full bg-white border-b border-slate-200 shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 items-center justify-between">
           <div className="flex items-center">
@@ -80,6 +80,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/prices" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/prices')} border`}>
                   <Table2 size={18} /> 단가표
+                </Link>
+                <Link to="/report" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/report')} border`}>
+                  <BarChart3 size={18} /> 판매·수익 보고
                 </Link>
               </>
             )}
@@ -171,6 +174,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/prices" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
                   <Table2 size={20} className="text-slate-400"/> 단가표
+                </Link>
+                <Link to="/report" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
+                  <BarChart3 size={20} className="text-slate-400"/> 판매·수익 보고
                 </Link>
               </>
             )}

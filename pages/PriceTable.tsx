@@ -10,8 +10,9 @@ import {
 import { classifyProject, Project, PROJECT_LABEL, SupplierHistoryEntry } from '../services/project';
 import {
   parsePriceTable, diffPriceTable, buildPriceTableAoa, unitProfit, priceIssues,
-  PriceChange, PriceField, FIELD_LABEL, DEFAULT_APPLY, PriceRow,
+  PriceChange, PriceField, FIELD_LABEL, DEFAULT_APPLY, PriceRow, META_FIELDS,
 } from '../services/priceTable';
+import { COOP_GROUPS } from '../services/report';
 
 /**
  * 단가표 (관리자 전용)
@@ -88,7 +89,7 @@ export const PriceTable: React.FC = () => {
     const label = project === 'ALL' ? '전체' : PROJECT_LABEL[project];
     const title = `${label} 단가표 — ${today()} 기준`;
     const ws = XLSX.utils.aoa_to_sheet(buildPriceTableAoa(rows, title));
-    ws['!cols'] = [16, 6, 40, 16, 12, 6, 14, 11, 11, 9, 11, 7, 11, 16, 30, 24].map(wch => ({ wch }));
+    ws['!cols'] = [16, 6, 40, 16, 12, 6, 14, 11, 11, 9, 11, 7, 11, 16, 30, 12, 8, 24].map(wch => ({ wch }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '단가표');
     XLSX.writeFile(wb, `단가표_${label}_${today()}.xlsx`);
@@ -109,7 +110,7 @@ export const PriceTable: React.FC = () => {
     }).catch(err => alert('엑셀을 읽지 못했습니다: ' + err.message));
   };
 
-  const selectedChanges = upload ? upload.changes.filter(c => apply[c.field] && (metaReady || !['spec', 'category', 'counterpartSku', 'note'].includes(c.field))) : [];
+  const selectedChanges = upload ? upload.changes.filter(c => apply[c.field] && (metaReady || !META_FIELDS.includes(c.field))) : [];
 
   const applyUpload = async () => {
     if (!upload) return;
@@ -181,17 +182,18 @@ export const PriceTable: React.FC = () => {
       </div>
 
       <datalist id="supplier-names">{suppliers.map(s => <option key={s.id} value={s.name} />)}</datalist>
+      <datalist id="coop-groups">{COOP_GROUPS.map(g => <option key={g} value={g} />)}</datalist>
 
       <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500 sticky top-0">
             <tr>
-              {['프로젝트', 'SKU', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가', '업체공급가', '택배비', '개당 수익', '수익률', '상대 SKU', '비고', '확인', ''].map(h =>
+              {['프로젝트', 'SKU', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가', '업체공급가', '택배비', '개당 수익', '수익률', '상대 SKU', '비고', '축협 품목군', '라면 봉수', '확인', ''].map(h =>
                 <th key={h} className="px-2 py-2 text-left font-bold whitespace-nowrap">{h}</th>)}
             </tr>
           </thead>
           <tbody>
-            {loading && <tr><td colSpan={16} className="p-8 text-center text-slate-400">불러오는 중…</td></tr>}
+            {loading && <tr><td colSpan={18} className="p-8 text-center text-slate-400">불러오는 중…</td></tr>}
             {!loading && rows.map(p => {
               const issues = priceIssues(p);
               const profit = unitProfit(p);
@@ -237,6 +239,18 @@ export const PriceTable: React.FC = () => {
                     <td className={`${cell} text-right`}>{profit !== undefined && p.salesPrice ? `${((profit / p.salesPrice) * 100).toFixed(1)}%` : ''}</td>
                     {text('counterpartSku', 'min-w-[110px]')}
                     {text('note', 'min-w-[160px]')}
+                    <td className={`${cell} min-w-[90px]`}>
+                      <input className={input} list="coop-groups" defaultValue={p.coopGroup ?? ''} disabled={!metaReady}
+                        onBlur={e => saveField(p, { coopGroup: e.target.value.trim() })} />
+                    </td>
+                    <td className={`${cell} w-16`}>
+                      <input className={`${input} text-right`} defaultValue={p.ramenPacks ?? ''} inputMode="numeric" disabled={!metaReady} title="봉지라면 봉 수 (40봉 = 1박스)"
+                        onBlur={e => {
+                          const t = e.target.value.replace(/[,\s]/g, '');
+                          // 빈 칸은 '' 로 넘겨야 DB 에서 null 로 지워진다
+                          saveField(p, { ramenPacks: (Math.round(Number(t)) || '') as any });
+                        }} />
+                    </td>
                     <td className={`${cell} text-amber-700 whitespace-nowrap`}>{issues.join(', ')}</td>
                     <td className={cell}>
                       <button disabled={!metaReady} onClick={() => setOpenHistory(openHistory === p.sku ? null : p.sku)}
@@ -246,7 +260,7 @@ export const PriceTable: React.FC = () => {
                     </td>
                   </tr>
                   {openHistory === p.sku && (
-                    <tr><td colSpan={16} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
+                    <tr><td colSpan={18} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
                       <HistoryEditor sku={p.sku} entries={skuHistory} suppliers={suppliers}
                         onSaved={h => setHistory(list => [...list.filter(x => !(x.sku === h.sku && x.effectiveFrom === h.effectiveFrom)), h])}
                         onDeleted={id => setHistory(list => list.filter(x => x.id !== id))} />
