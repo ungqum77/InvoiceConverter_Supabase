@@ -8,8 +8,9 @@ import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import {
-  byRound, byProduct, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopSheetRows, NO_GROUP,
+  byRound, byProduct, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP,
 } from '../services/report';
+import { writeCoopReportXlsx } from '../services/coopReportXlsx';
 
 /**
  * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
@@ -82,12 +83,15 @@ export const SalesReport: React.FC = () => {
     }))],
   ], `누적판매수익_${project === 'ALL' ? '전체' : PROJECT_LABEL[project]}_${today()}.xlsx`);
 
-  // 축협에 그대로 내는 파일: 판매가·매출·수익 열이 없다
-  const downloadCoop = () => saveBook([
-    ['축협 보고', [...coopSheetRows(coop), { '날짜': '합계', '수량': coopTotal.qty, '라면 박스(40봉)': coopTotal.boxes || '', '축협 금액': coopTotal.amount }]],
-    ['품목군별 소계', groups.map(g => ({ '품목군': g.group, '수량': g.qty, '라면 박스(40봉)': g.ramenBoxes || '', '축협 금액': g.amount }))],
-    ['월별 합계', months.map(m => ({ '월': m.month, '수량': m.qty, '축협 금액': m.amount }))],
-  ], `창원시축산농협_보고_${coopScope.replace(/[\\/:*?"<>|~ ]+/g, '_')}.xlsx`);
+  // 축협에 내는 발주 보고서 (A4 한 장, 결재란): 판매가·매출·수익은 담지 않는다
+  const downloadCoop = async () => {
+    const bytes = await writeCoopReportXlsx(coopItems(coop), { scope: `${PROJECT_LABEL[project as Project] ?? '키토·다온'} · ${coopScope}`, date: today() });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `창원시축산농협_발주보고서_${coopScope.replace(/[\\/:*?"<>|~ ]+/g, '_')}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
 
   const th = 'px-2 py-2 text-left font-bold whitespace-nowrap';
   const td = 'px-2 py-1.5 border-b border-slate-100 whitespace-nowrap';
@@ -210,7 +214,7 @@ export const SalesReport: React.FC = () => {
             <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border rounded-lg px-2 py-1 text-sm" />
             <div className="ml-auto flex gap-2">
               <Button variant="secondary" size="sm" icon={<Printer size={14} />} onClick={() => window.print()} disabled={!coop.length}>인쇄</Button>
-              <Button size="sm" icon={<Download size={14} />} onClick={downloadCoop} disabled={!coop.length}>엑셀 내려받기</Button>
+              <Button size="sm" icon={<Download size={14} />} onClick={downloadCoop} disabled={!coop.length}>발주 보고서 엑셀</Button>
             </div>
           </div>
 

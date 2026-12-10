@@ -48,67 +48,68 @@ export const Navbar: React.FC = () => {
     <nav className="print:hidden sticky top-0 z-[100] w-full bg-white border-b border-slate-200 shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 items-center justify-between">
-          <div className="flex items-center">
+          <div className="flex items-center shrink-0">
             <Link to="/" className="flex items-center gap-2 shrink-0 group" onClick={closeMobileMenu}>
               <div className="bg-primary p-2 rounded-xl text-white shadow-lg shadow-primary/20 group-hover:rotate-3 transition-transform">
                 <Package size={20} strokeWidth={3} />
               </div>
-              <span className="text-xl font-[1000] tracking-tighter text-slate-900 sm:text-2xl">송장.com</span>
+              <span className="text-xl font-[1000] tracking-tighter text-slate-900 whitespace-nowrap">송장.com</span>
             </Link>
           </div>
 
-          <div className="hidden md:flex items-center gap-1">
-            <Link to="/" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/')} border`}>
-              <Home size={18} /> 홈
+          {/* 로그인하면 메뉴가 9개라 1280px 미만에선 한 줄에 안 들어간다 → ☰ 메뉴 */}
+          <div className={`hidden ${user ? 'xl:flex' : 'md:flex'} items-center gap-1 mx-3`}>
+            <Link to="/" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/')} border`}>
+              <Home size={15} /> 홈
             </Link>
-            <Link to="/guides" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/guides')} border`}>
-              <HelpCircle size={18} /> 사용설명서
+            <Link to="/guides" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/guides')} border`}>
+              <HelpCircle size={15} /> 사용설명서
             </Link>
-            <Link to="/blog" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/blog')} border`}>
-              <BookOpen size={18} /> 블로그
+            <Link to="/blog" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/blog')} border`}>
+              <BookOpen size={15} /> 블로그
             </Link>
             {user && (
               <>
-                <Link to="/products" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/products')} border`}>
-                  <Settings size={18} /> 제품 관리
+                <Link to="/products" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/products')} border`}>
+                  <Settings size={15} /> 제품 관리
                 </Link>
-                <Link to="/convert" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/convert')} border`}>
-                  <FileText size={18} /> 송장 변환
+                <Link to="/convert" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/convert')} border`}>
+                  <FileText size={15} /> 송장 변환
                 </Link>
-                <Link to="/crm" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/crm')} border`}>
-                  <TrendingUp size={18} /> 매출 CRM
+                <Link to="/crm" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/crm')} border`}>
+                  <TrendingUp size={15} /> 매출 CRM
                 </Link>
-                <Link to="/prices" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/prices')} border`}>
-                  <Table2 size={18} /> 단가표
+                <Link to="/prices" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/prices')} border`}>
+                  <Table2 size={15} /> 단가표
                 </Link>
-                <Link to="/report" className={`px-4 py-2 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/report')} border`}>
-                  <BarChart3 size={18} /> 판매·수익 보고
+                <Link to="/report" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/report')} border`}>
+                  <BarChart3 size={15} /> 판매·수익 보고
                 </Link>
               </>
             )}
             {isAdmin && (
-                <Link to="/admin" className={`px-3 py-1.5 rounded-xl text-sm transition-all flex items-center gap-2 ${isActive('/admin')} border border-red-100 text-red-600 bg-red-50/50`}>
-                  <ShieldAlert size={16} /> 관리자
+                <Link to="/admin" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/admin')} border border-red-100 text-red-600 bg-red-50/50`}>
+                  <ShieldAlert size={15} /> 관리자
                 </Link>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
              {user ? (
                <div className="flex items-center gap-2">
                  <button 
                    onClick={() => { closeMobileMenu(); navigate('/products?tab=account'); }}
-                   className="hidden sm:flex items-center gap-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-xl transition-all font-bold"
+                   className="hidden sm:flex items-center gap-1.5 text-[13px] whitespace-nowrap text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-all font-bold"
                  >
                    <UserIcon size={14} />
                    <span className="max-w-[120px] truncate">{user.email?.split('@')[0]}님</span>
                  </button>
                  
-                 <button onClick={toggleMobileMenu} className="p-2.5 text-slate-700 bg-white hover:bg-slate-50 rounded-xl border border-slate-200 transition-colors md:hidden">
+                 <button onClick={toggleMobileMenu} className="p-2.5 text-slate-700 bg-white hover:bg-slate-50 rounded-xl border border-slate-200 transition-colors xl:hidden">
                    {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
                  </button>
 
-                 <button onClick={handleSignOut} className="hidden md:flex p-2.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all">
+                 <button onClick={handleSignOut} className="hidden xl:flex p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all">
                     <LogOut size={22} />
                  </button>
                </div>

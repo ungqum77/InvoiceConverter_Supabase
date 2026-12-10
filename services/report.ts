@@ -191,6 +191,27 @@ export const coopMonthly = (rows: CoopRow[]) => {
   return [...map.values()].sort((a, b) => a.month.localeCompare(b.month));
 };
 
+export interface CoopItem {
+  no: number; group: string; sku: string; name: string; qty: number; unitCost: number; amount: number; ramenBoxes?: number;
+}
+
+/** 발주 보고서 품목: 같은 SKU·같은 단가는 한 줄로 합치고 품목군 순서 → 제품명 순으로 순번을 매긴다 */
+export const coopItems = (rows: CoopRow[]): CoopItem[] => {
+  const order = [...COOP_GROUPS, NO_GROUP];
+  const idx = (g: string) => (order.indexOf(g) < 0 ? order.length : order.indexOf(g));
+  const map = new Map<string, CoopItem>();
+  for (const r of rows) {
+    const k = `${r.sku.trim().toUpperCase()}|${r.unitCost}`;
+    const t = map.get(k) ?? { no: 0, group: r.group, sku: r.sku, name: r.name, qty: 0, unitCost: r.unitCost, amount: 0 };
+    t.qty += r.qty; t.amount += r.amount;
+    if (r.ramenBoxes !== undefined) t.ramenBoxes = Math.round(((t.ramenBoxes ?? 0) + r.ramenBoxes) * 100) / 100;
+    map.set(k, t);
+  }
+  return [...map.values()]
+    .sort((a, b) => idx(a.group) - idx(b.group) || a.name.localeCompare(b.name) || a.unitCost - b.unitCost)
+    .map((t, i) => ({ ...t, no: i + 1 }));
+};
+
 /** 축협 엑셀 시트용 행. 판매가·매출·수익 열은 만들지 않는다 (테스트로 확인) */
 export const coopSheetRows = (rows: CoopRow[]): SheetRow[] => rows.map(r => ({
   '날짜': r.date, '프로젝트': r.project, '회차': r.round, '품목군': r.group, '제품명': r.name,
