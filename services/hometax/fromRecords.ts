@@ -36,3 +36,28 @@ export const toItems = (lines: RoundLine[]): Item[] => lines
     kind: l.kind!, name: l.name, spec: '', qty: l.qty, unitPrice: l.qty ? l.total / l.qty : null,
     supply: l.supply, tax: l.tax, note: l.sku, index: i + 1,
   }));
+
+/**
+ * 플랫폼에서 받은 "세금집계" 엑셀(시트 과세·면세, 2행 머리글: 카테고리·제품코드·제품명·세금·수량·단가·판매금액·공급가액·세액·세금계산서 금액).
+ * 여러 파일(차수)을 SKU 별로 더한다. 금액은 파일 값 그대로.
+ */
+export const taxSummaryLines = (sheets: unknown[][][]): RoundLine[] => {
+  const map = new Map<string, RoundLine>();
+  for (const rows of sheets) {
+    const head = (rows[1] ?? []).map(v => String(v ?? '').trim());
+    const col = (h: string) => head.indexOf(h);
+    const c = { sku: col('제품코드'), name: col('제품명'), tax: col('세금'), qty: col('수량'), supply: col('공급가액'), vat: col('세액'), total: col('세금계산서 금액') };
+    if (Object.values(c).some(i => i < 0)) continue; // 카테고리별 시트 등은 건너뜀
+    for (const r of rows.slice(2)) {
+      const sku = String(r[c.sku] ?? '').trim();
+      if (!sku) continue; // 합계 줄
+      const kind: TaxKind | null = r[c.tax] === '면세' ? 'exempt' : r[c.tax] === '과세' ? 'taxable' : null;
+      const key = sku.toUpperCase();
+      const line = map.get(key) ?? { sku, name: String(r[c.name] ?? ''), kind, qty: 0, total: 0, supply: 0, tax: 0 };
+      line.qty += Number(r[c.qty]) || 0; line.supply += Number(r[c.supply]) || 0;
+      line.tax += Number(r[c.vat]) || 0; line.total += Number(r[c.total]) || 0;
+      map.set(key, line);
+    }
+  }
+  return [...map.values()].filter(l => l.total !== 0).sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }));
+};

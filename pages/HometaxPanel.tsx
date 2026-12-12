@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, AlertTriangle } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { Button } from '../components/Button';
 import { SalesRecord } from '../types';
 import { fetchHometaxParties } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import { roundLabel } from '../services/report';
-import { roundLines, toItems } from '../services/hometax/fromRecords';
+import { roundLines, taxSummaryLines, toItems } from '../services/hometax/fromRecords';
 import { buildRows } from '../services/hometax/buildRows';
 import { writeHometaxXlsx } from '../services/hometax/writeXlsx';
 import type { Party, ReceiptType, TaxKind } from '../services/hometax/types';
@@ -29,6 +30,22 @@ export const HometaxPanel: React.FC<{
   const [issueDate, setIssueDate] = useState(today());
   const [receipt, setReceipt] = useState<ReceiptType>('02');
   const [note, setNote] = useState('');
+  // 받은 세금집계 파일을 올리면 저장된 정산 기록 대신 그 파일 금액으로 만든다
+  const [files, setFiles] = useState<{ names: string[]; lines: ReturnType<typeof taxSummaryLines> } | null>(null);
+
+  const loadFiles = async (list: FileList | null) => {
+    if (!list?.length) return;
+    const sheets: unknown[][][] = [];
+    for (const f of Array.from(list)) {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      wb.SheetNames.forEach(n => sheets.push(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '' })));
+    }
+    const lines = taxSummaryLines(sheets);
+    if (!lines.length) { alert('세금집계 형식(과세·면세 시트, 제품코드·공급가액·세액 열)을 찾지 못했습니다.'); return; }
+    const names = Array.from(list).map(f => f.name);
+    setFiles({ names, lines });
+    setNote(`${PROJECT_LABEL[project as Project] ?? ''} ${names.map(n => n.match(/(\d+차)마감/)?.[1]).filter(Boolean).join('·')}`.trim());
+  };
 
   useEffect(() => { fetchHometaxParties().then(setParties).catch(e => { alert('사업자 정보를 못 읽었습니다: ' + e.message); setParties({}); }); }, []);
 
@@ -36,7 +53,9 @@ export const HometaxPanel: React.FC<{
   useEffect(() => { setRound(''); }, [project]);
   useEffect(() => { if (round) setNote(`${PROJECT_LABEL[project as Project] ?? ''} ${round}`); }, [round, project]);
 
-  const lines = useMemo(() => roundLines(records.filter(r => r.project === project && roundLabel(r) === round), product), [records, project, round, product]);
+  const dbLines = useMemo(() => roundLines(records.filter(r => r.project === project && roundLabel(r) === round), product), [records, project, round, product]);
+  const lines = files?.lines ?? dbLines;
+  const active = !!files || !!round;
   const unknown = lines.filter(l => !l.kind);
   const supplier = parties?.SUPPLIER, buyer = project === 'ALL' ? undefined : parties?.[project];
 
@@ -55,7 +74,7 @@ export const HometaxPanel: React.FC<{
       const blob = new Blob([writeHometaxXlsx(kind, rows, r.form)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `홈택스_${label}_${PROJECT_LABEL[project as Project]}_${round.replace(/\s+/g, '_')}_${issueDate.replace(/-/g, '')}${r.files.length > 1 ? `_${i + 1}` : ''}.xlsx`;
+      a.download = `홈택스_${label}_${PROJECT_LABEL[project as Project]}_${(files ? note : round).replace(/\s+/g, '_')}_${issueDate.replace(/-/g, '')}${r.files.length > 1 ? `_${i + 1}` : ''}.xlsx`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     });
@@ -86,8 +105,11 @@ export const HometaxPanel: React.FC<{
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm bg-white rounded-xl border border-slate-200 p-3">
+        <label className="flex items-center gap-1.5">받은 세금집계 파일
+          <input type="file" accept=".xlsx,.xls" multiple onChange={e => { loadFiles(e.target.files); e.target.value = ''; }} className="text-xs" /></label>
+        {files && <span className="text-xs text-blue-700">{files.names.join(', ')} <button className="underline ml-1" onClick={() => setFiles(null)}>지우기</button></span>}
         <label className="flex items-center gap-1.5">회차
-          <select value={round} onChange={e => setRound(e.target.value)} className="border rounded px-2 py-1">
+          <select value={round} disabled={!!files} onChange={e => setRound(e.target.value)} className="border rounded px-2 py-1">
             <option value="">고르세요</option>{rounds.map(r => <option key={r}>{r}</option>)}
           </select></label>
         <label className="flex items-center gap-1.5">작성일자 <input type="date" value={issueDate} onChange={e => setIssueDate(e.target.value)} className="border rounded px-2 py-1" /></label>
@@ -98,7 +120,7 @@ export const HometaxPanel: React.FC<{
         <label className="flex items-center gap-1.5 flex-1 min-w-[200px]">비고 <input value={note} onChange={e => setNote(e.target.value)} className="border rounded px-2 py-1 flex-1" /></label>
       </div>
 
-      {round && (
+      {active && (
         <>
           {unknown.length > 0 && (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
@@ -137,7 +159,7 @@ export const HometaxPanel: React.FC<{
               </tbody>
             </table>
           </div>
-          <p className="text-xs text-slate-500">금액은 저장된 정산 기록 그대로입니다 (판매가 = 플랫폼 계산서 단가). 품목비고에 SKU 를 적습니다. 단가는 공급가액 ÷ 수량입니다.</p>
+          <p className="text-xs text-slate-500">{files ? '금액은 올린 세금집계 파일 그대로입니다 (여러 파일은 SKU 별로 더함).' : '금액은 저장된 정산 기록 그대로입니다 (판매가 = 플랫폼 계산서 단가).'} 품목비고에 SKU 를 적습니다. 단가는 공급가액 ÷ 수량입니다.</p>
         </>
       )}
     </div>
