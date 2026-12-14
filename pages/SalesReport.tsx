@@ -23,6 +23,8 @@ type ProjectFilter = 'ALL' | Project;
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const pct = (profit: number, sales: number) => (sales ? `${((profit / sales) * 100).toFixed(1)}%` : '');
 const today = () => new Date().toISOString().slice(0, 10);
+type SortKey = 'project' | 'supplier' | 'sku' | 'name' | 'qty' | 'sales' | 'profit';
+const SORT_COLS: [SortKey, string][] = [['project', '프로젝트'], ['supplier', '업체'], ['sku', 'SKU'], ['name', '제품명'], ['qty', '수량'], ['sales', '매출'], ['profit', '수익']];
 const cut = (s: string, n = 16) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** 가로 막대: 매출 (막대 끝에 매출·수량). onPick 을 주면 막대를 눌러 고른다 */
@@ -61,6 +63,7 @@ export const SalesReport: React.FC = () => {
   // 업체·제품별 판매: 회차 하나 또는 전체, 업체 하나 또는 전체
   const [drillRound, setDrillRound] = useState('');
   const [drillSupplier, setDrillSupplier] = useState('');
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'sales', desc: true });
 
   const load = async () => {
     setLoading(true);
@@ -87,7 +90,18 @@ export const SalesReport: React.FC = () => {
   // ── 업체·제품별 판매
   const drillRecs = useMemo(() => filtered.filter(r => !drillRound || `${r.project}|${roundLabel(r)}` === drillRound), [filtered, drillRound]);
   const supplierSales = useMemo(() => bySupplier(drillRecs), [drillRecs]);
-  const drillProducts = useMemo(() => byProduct(drillRecs.filter(r => !drillSupplier || supplierOf(r) === drillSupplier)).sort((a, b) => b.sales - a.sales), [drillRecs, drillSupplier]);
+  const supRecs = useMemo(() => drillRecs.filter(r => !drillSupplier || supplierOf(r) === drillSupplier), [drillRecs, drillSupplier]);
+  const drillProducts = useMemo(() => byProduct(supRecs).sort((a, b) => b.sales - a.sales), [supRecs]);
+  // 고른 범위(회차·업체)의 판매액·수익, 업체를 고르면 회차별로도
+  const supRounds = useMemo(() => byRound(supRecs), [supRecs]);
+  const supTotal = supRounds.reduce((a, r) => ({ qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping, profit: a.profit + r.profit, missing: a.missing + r.missing }),
+    { qty: 0, sales: 0, purchase: 0, shipping: 0, profit: 0, missing: 0 });
+  // 표만 정렬한다 (그래프는 늘 매출 순)
+  const sortedProducts = useMemo(() => [...drillProducts].sort((a, b) => {
+    const x = a[sort.key], y = b[sort.key];
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ko');
+    return sort.desc ? -c : c;
+  }), [drillProducts, sort]);
   const drillTotal = drillProducts.reduce((a, p) => ({ qty: a.qty + p.qty, sales: a.sales + p.sales, profit: a.profit + p.profit }), { qty: 0, sales: 0, profit: 0 });
   const TOP = 15;
   const coop = useMemo(() => coopRows(filtered.filter(r => {
@@ -243,6 +257,42 @@ export const SalesReport: React.FC = () => {
               <span className="text-xs text-slate-500 ml-auto">업체 막대를 누르면 그 업체의 제품만 봅니다.</span>
             </div>
 
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              {[['판매 수량', `${won(supTotal.qty)}개`], ['판매액 (매출)', `${won(supTotal.sales)}원`], ['구매비용', `${won(supTotal.purchase)}원`],
+                ['택배비', `${won(supTotal.shipping)}원`], ['수익', `${won(supTotal.profit)}원 (${pct(supTotal.profit, supTotal.sales) || '-'})`]].map(([k, v]) => (
+                <div key={k} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="text-xs text-slate-500">{drillSupplier || '전체 업체'} · {k}</div>
+                  <div className={`text-lg font-bold mt-0.5 ${k === '수익' ? 'text-blue-700' : 'text-slate-900'}`}>{v}</div>
+                </div>
+              ))}
+            </div>
+            {supTotal.missing > 0 && <div className="text-xs text-amber-700">업체공급가를 몰라 수익을 계산하지 못한 줄 {supTotal.missing}개는 구매비용·수익에서 뺐습니다.</div>}
+
+            {drillSupplier && !drillRound && supRounds.length > 0 && (
+              <div className="overflow-x-auto">
+                <div className="text-sm font-bold text-slate-700 mb-1">{drillSupplier} 회차별 판매액·수익</div>
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 text-slate-500"><tr>
+                    {['프로젝트', '회차', '날짜', '수량', '판매액', '구매비용', '택배비', '수익', '수익률'].map(h => <th key={h} className={th}>{h}</th>)}
+                  </tr></thead>
+                  <tbody>
+                    {supRounds.map(r => (
+                      <tr key={`${r.project}|${r.round}`}>
+                        <td className={td}>{PROJECT_LABEL[r.project as Project] ?? r.project}</td><td className={td}>{r.round}</td><td className={td}>{r.firstDate}</td>
+                        <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td><td className={num}>{won(r.purchase)}</td>
+                        <td className={num}>{won(r.shipping)}</td><td className={`${num} font-bold`}>{won(r.profit)}</td><td className={num}>{pct(r.profit, r.sales)}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-50 font-bold text-slate-900">
+                      <td className={td} colSpan={3}>합계</td>
+                      <td className={num}>{won(supTotal.qty)}</td><td className={num}>{won(supTotal.sales)}</td><td className={num}>{won(supTotal.purchase)}</td>
+                      <td className={num}>{won(supTotal.shipping)}</td><td className={num}>{won(supTotal.profit)}</td><td className={num}>{pct(supTotal.profit, supTotal.sales)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <div className="grid lg:grid-cols-2 gap-6">
               <div className="min-w-0">
                 <div className="text-sm font-bold text-slate-700 mb-1">업체별 매출 · 수량 ({supplierSales.length}곳)</div>
@@ -259,10 +309,17 @@ export const SalesReport: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 text-slate-500"><tr>
-                  {['프로젝트', '업체', 'SKU', '제품명', '수량', '매출', '수익'].map(h => <th key={h} className={th}>{h}</th>)}
+                  {SORT_COLS.map(([k, h]) => (
+                    <th key={k} className={th}>
+                      <button onClick={() => setSort(cur => ({ key: k, desc: cur.key === k ? !cur.desc : ['qty', 'sales', 'profit'].includes(k) }))}
+                        className={`inline-flex items-center gap-0.5 hover:text-slate-900 ${sort.key === k ? 'text-slate-900' : ''}`}>
+                        {h}<span className="text-[10px]">{sort.key === k ? (sort.desc ? '▼' : '▲') : '↕'}</span>
+                      </button>
+                    </th>
+                  ))}
                 </tr></thead>
                 <tbody>
-                  {drillProducts.map(p => (
+                  {sortedProducts.map(p => (
                     <tr key={p.sku}>
                       <td className={td}>{PROJECT_LABEL[p.project as Project] ?? p.project}</td><td className={td}>{p.supplier}</td>
                       <td className={`${td} font-mono`}>{p.sku}</td><td className="px-2 py-1.5 border-b border-slate-100 whitespace-normal break-keep">{p.name}</td>
