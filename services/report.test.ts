@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { settleLine } from './settlement.ts';
 import {
-  detailRows, supplierSubtotals, checkRows, byRound, byProduct,
+  detailRows, supplierSubtotals, checkRows, byRound, byProduct, bySupplier,
   coopRows, coopGroupTotals, coopMonthly, coopSheetRows, COOP_SUPPLIER, NO_GROUP, coopGroupOf, isCoopAppliance,
 } from './report.ts';
 
@@ -42,6 +42,9 @@ const rounds = byRound(records as any);
 assert.equal(rounds.length, 1);
 assert.equal(rounds[0].round, '17회 1차'); assert.equal(rounds[0].qty, 3); assert.equal(rounds[0].profit, 40); assert.equal(rounds[0].missing, 1);
 assert.equal(byProduct(records as any).length, 1);
+// 공급처별: 회차 없는 줄은 빼고, 정산 공급처로 모은다
+assert.deepEqual(bySupplier([...records, rec({ sku: 'S3', qty: 4, sales: 400, round: '17회', supplier: '설국' })] as any),
+  [{ name: '설국', qty: 4, sales: 400 }, { name: '(공급처 없음)', qty: 3, sales: 150 }]);
 
 // ── 축협 보고서: 축협 줄만, 금액 = 수량 × 업체공급가, 라면 20봉 = 0.5박스
 const coopRecs = [

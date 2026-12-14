@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LabelList, Cell } from 'recharts';
 import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
@@ -9,7 +9,7 @@ import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import {
-  byRound, byProduct, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP,
+  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP,
 } from '../services/report';
 import { writeCoopReportXlsx } from '../services/coopReportXlsx';
 
@@ -23,6 +23,24 @@ type ProjectFilter = 'ALL' | Project;
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const pct = (profit: number, sales: number) => (sales ? `${((profit / sales) * 100).toFixed(1)}%` : '');
 const today = () => new Date().toISOString().slice(0, 10);
+const cut = (s: string, n = 16) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** 가로 막대: 매출 (막대 끝에 매출·수량). onPick 을 주면 막대를 눌러 고른다 */
+const SalesBars: React.FC<{ data: { name: string; qty: number; sales: number }[]; selected?: string; onPick?: (name: string) => void }> = ({ data, selected, onPick }) => (
+  <ResponsiveContainer width="100%" height={Math.max(120, data.length * 28 + 30)}>
+    <BarChart data={data.map(d => ({ ...d, label: `${won(d.sales)}원 · ${won(d.qty)}개` }))} layout="vertical" margin={{ left: 4, right: 150, top: 4, bottom: 4 }}>
+      <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+      <XAxis type="number" tickFormatter={v => `${Math.round(v / 10000).toLocaleString()}만`} tick={{ fontSize: 11 }} />
+      <YAxis type="category" dataKey="name" width={150} interval={0} tick={{ fontSize: 11 }} tickFormatter={v => cut(String(v))} />
+      <Tooltip formatter={(v: number, _n, item: any) => [`${won(v)}원 · ${won(item.payload.qty)}개`, '매출']} />
+      <Bar dataKey="sales" name="매출" barSize={14} radius={[0, 4, 4, 0]} cursor={onPick ? 'pointer' : undefined}
+        onClick={(d: any) => onPick?.(d?.payload?.name ?? d?.name)}>
+        {data.map(d => <Cell key={d.name} fill={!selected || d.name === selected ? '#2563eb' : '#bfdbfe'} />)}
+        <LabelList dataKey="label" position="right" style={{ fontSize: 11, fill: '#334155' }} />
+      </Bar>
+    </BarChart>
+  </ResponsiveContainer>
+);
 
 const saveBook = (sheets: [string, Record<string, unknown>[]][], fileName: string) => {
   const wb = XLSX.utils.book_new();
@@ -40,6 +58,9 @@ export const SalesReport: React.FC = () => {
   const [coopRound, setCoopRound] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // 업체·제품별 판매: 회차 하나 또는 전체, 업체 하나 또는 전체
+  const [drillRound, setDrillRound] = useState('');
+  const [drillSupplier, setDrillSupplier] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -62,6 +83,13 @@ export const SalesReport: React.FC = () => {
 
   // ── 축협
   const roundOptions = useMemo(() => [...new Set(filtered.map(r => `${r.project}|${roundLabel(r)}`))], [filtered]);
+
+  // ── 업체·제품별 판매
+  const drillRecs = useMemo(() => filtered.filter(r => !drillRound || `${r.project}|${roundLabel(r)}` === drillRound), [filtered, drillRound]);
+  const supplierSales = useMemo(() => bySupplier(drillRecs), [drillRecs]);
+  const drillProducts = useMemo(() => byProduct(drillRecs.filter(r => !drillSupplier || supplierOf(r) === drillSupplier)).sort((a, b) => b.sales - a.sales), [drillRecs, drillSupplier]);
+  const drillTotal = drillProducts.reduce((a, p) => ({ qty: a.qty + p.qty, sales: a.sales + p.sales, profit: a.profit + p.profit }), { qty: 0, sales: 0, profit: 0 });
+  const TOP = 15;
   const coop = useMemo(() => coopRows(filtered.filter(r => {
     if (coopRound && `${r.project}|${roundLabel(r)}` !== coopRound) return false;
     const d = String(r.order_date || '').slice(0, 10);
@@ -124,7 +152,7 @@ export const SalesReport: React.FC = () => {
         ))}
         <span className="mx-2 h-6 w-px bg-slate-200" />
         {(['ALL', 'KITO', 'DAON'] as ProjectFilter[]).map(f => (
-          <button key={f} onClick={() => { setProject(f); setCoopRound(''); }}
+          <button key={f} onClick={() => { setProject(f); setCoopRound(''); setDrillRound(''); setDrillSupplier(''); }}
             className={`px-3 py-1.5 rounded-lg text-sm font-bold border ${project === f ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>
             {f === 'ALL' ? '전체' : PROJECT_LABEL[f]}
           </button>
@@ -187,27 +215,70 @@ export const SalesReport: React.FC = () => {
                     </td>
                   </tr>
                 ))}
+                {rounds.length > 0 && (
+                  <tr className="bg-slate-50 font-bold text-slate-900">
+                    <td className={td} colSpan={3}>합계</td>
+                    <td className={num}>{won(total.qty)}</td><td className={num}>{won(total.sales)}</td><td className={num}>{won(total.purchase)}</td>
+                    <td className={num}>{won(total.shipping)}</td><td className={num}>{won(total.other)}</td><td className={num}>{won(total.profit)}</td>
+                    <td className={num}>{pct(total.profit, total.sales)}</td><td className={`${num} text-amber-700`}>{total.missing || ''}</td><td className={td} />
+                  </tr>
+                )}
                 {rounds.length === 0 && <tr><td colSpan={12} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
               </tbody>
             </table>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-            <div className="p-4 font-bold text-slate-800">제품별 누적 판매량</div>
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 text-slate-500"><tr>
-                {['프로젝트', 'SKU', '제품명', '누적 수량', '매출', '수익'].map(h => <th key={h} className={th}>{h}</th>)}
-              </tr></thead>
-              <tbody>
-                {products.map(p => (
-                  <tr key={p.sku}>
-                    <td className={td}>{PROJECT_LABEL[p.project as Project] ?? p.project}</td><td className={`${td} font-mono`}>{p.sku}</td>
-                    <td className={`${td} whitespace-normal`}>{p.name}</td><td className={`${num} font-bold`}>{won(p.qty)}</td>
-                    <td className={num}>{won(p.sales)}</td><td className={num}>{won(p.profit)}{p.missing ? ' *' : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="font-bold text-slate-800 mr-2">업체·제품별 판매</div>
+              <select value={drillRound} onChange={e => { setDrillRound(e.target.value); setDrillSupplier(''); }} className="border rounded-lg px-3 py-1.5 text-sm">
+                <option value="">회차 전체</option>
+                {roundOptions.map(k => { const [p, r] = k.split('|'); return <option key={k} value={k}>{PROJECT_LABEL[p as Project] ?? p} {r}</option>; })}
+              </select>
+              <select value={drillSupplier} onChange={e => setDrillSupplier(e.target.value)} className="border rounded-lg px-3 py-1.5 text-sm">
+                <option value="">업체 전체</option>
+                {supplierSales.map(x => <option key={x.name} value={x.name}>{x.name}</option>)}
+              </select>
+              {drillSupplier && <button onClick={() => setDrillSupplier('')} className="text-sm text-blue-600 underline">업체 전체 보기</button>}
+              <span className="text-xs text-slate-500 ml-auto">업체 막대를 누르면 그 업체의 제품만 봅니다.</span>
+            </div>
+
+            <div className="grid lg:grid-cols-2 gap-6">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-700 mb-1">업체별 매출 · 수량 ({supplierSales.length}곳)</div>
+                <SalesBars data={supplierSales} selected={drillSupplier} onPick={name => setDrillSupplier(name === drillSupplier ? '' : name)} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-700 mb-1">
+                  {drillSupplier || '전체'} 제품별 매출 · 수량{drillProducts.length > TOP ? ` (상위 ${TOP}개, 전체 ${drillProducts.length}개는 아래 표)` : ''}
+                </div>
+                <SalesBars data={drillProducts.slice(0, TOP).map(p => ({ name: p.name, qty: p.qty, sales: p.sales }))} />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-slate-500"><tr>
+                  {['프로젝트', '업체', 'SKU', '제품명', '수량', '매출', '수익'].map(h => <th key={h} className={th}>{h}</th>)}
+                </tr></thead>
+                <tbody>
+                  {drillProducts.map(p => (
+                    <tr key={p.sku}>
+                      <td className={td}>{PROJECT_LABEL[p.project as Project] ?? p.project}</td><td className={td}>{p.supplier}</td>
+                      <td className={`${td} font-mono`}>{p.sku}</td><td className="px-2 py-1.5 border-b border-slate-100 whitespace-normal break-keep">{p.name}</td>
+                      <td className={num}>{won(p.qty)}</td><td className={num}>{won(p.sales)}</td><td className={num}>{won(p.profit)}{p.missing ? ' *' : ''}</td>
+                    </tr>
+                  ))}
+                  {drillProducts.length > 0 && (
+                    <tr className="bg-slate-50 font-bold text-slate-900">
+                      <td className={td} colSpan={4}>합계 ({drillProducts.length}개 제품)</td>
+                      <td className={num}>{won(drillTotal.qty)}</td><td className={num}>{won(drillTotal.sales)}</td><td className={num}>{won(drillTotal.profit)}</td>
+                    </tr>
+                  )}
+                  {drillProducts.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-400">판매 기록이 없습니다.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

@@ -129,18 +129,34 @@ export const byRound = (records: SalesRecord[]): RoundTotal[] => {
   return [...map.values()].sort((a, b) => a.project.localeCompare(b.project) || a.firstDate.localeCompare(b.firstDate) || a.round.localeCompare(b.round, undefined, { numeric: true }));
 };
 
-export interface ProductTotal { project: string; sku: string; name: string; qty: number; sales: number; profit: number; missing: number }
+export interface ProductTotal { project: string; sku: string; name: string; supplier: string; qty: number; sales: number; profit: number; missing: number }
+
+/** 정산 공급처 (공급처 이력 기준), 없으면 발주처 */
+export const supplierOf = (r: Pick<SalesRecord, 'settle_supplier' | 'supplier_name'>) => r.settle_supplier || r.supplier_name || '(공급처 없음)';
 
 export const byProduct = (records: SalesRecord[]): ProductTotal[] => {
   const map = new Map<string, ProductTotal>();
   for (const r of records) {
     if (!r.round_name) continue;
-    const t = map.get(r.product_sku) ?? { project: r.project || 'UNKNOWN', sku: r.product_sku, name: r.product_name, qty: 0, sales: 0, profit: 0, missing: 0 };
+    const t = map.get(r.product_sku) ?? { project: r.project || 'UNKNOWN', sku: r.product_sku, name: r.product_name, supplier: supplierOf(r), qty: 0, sales: 0, profit: 0, missing: 0 };
     t.qty += r.quantity; t.sales += r.total_sales_amount;
     if (r.net_profit === null || r.net_profit === undefined) t.missing++; else t.profit += r.net_profit;
     map.set(r.product_sku, t);
   }
   return [...map.values()].sort((a, b) => b.qty - a.qty);
+};
+
+/** 공급처별 판매 수량·매출 (매출 큰 순) */
+export const bySupplier = (records: SalesRecord[]) => {
+  const map = new Map<string, { name: string; qty: number; sales: number }>();
+  for (const r of records) {
+    if (!r.round_name) continue;
+    const name = supplierOf(r);
+    const t = map.get(name) ?? { name, qty: 0, sales: 0 };
+    t.qty += r.quantity; t.sales += r.total_sales_amount;
+    map.set(name, t);
+  }
+  return [...map.values()].sort((a, b) => b.sales - a.sales);
 };
 
 /* ── 3. 창원시축산농협 보고서 ───────────────────────────────────── */
