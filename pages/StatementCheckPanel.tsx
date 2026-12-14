@@ -128,6 +128,8 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
   const th = 'px-2 py-1.5 text-left font-bold whitespace-nowrap';
   const td = 'px-2 py-1 border-b border-slate-100 whitespace-nowrap';
   const num = `${td} text-right tabular-nums`;
+  // 긴 판정 문구는 줄을 바꿔 카드 밖으로 나가지 않게 한다 (td 의 whitespace-nowrap 과 같이 쓰면 nowrap 이 이긴다)
+  const tdWrap = 'px-2 py-1 border-b border-slate-100 whitespace-normal break-keep';
 
   return (
     <div className="space-y-4" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
@@ -189,7 +191,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
               <h3 className="text-lg font-bold">{s}</h3>
               <span className={`text-sm font-bold ${problems ? 'text-red-600' : 'text-green-700'}`}>{problems ? `확인할 곳 ${problems}곳` : '문제 없음'}</span>
-              <span className="text-sm">명세서 청구 <b>{won(totalDiff)}</b>원</span>
+              <span className="text-base">명세서 청구 <b className="text-xl text-slate-900">{won(totalDiff)}</b>원</span>
               <span className="text-sm">우리 기록(구매+택배) <b>{won(r.ours)}</b>원</span>
               <span className={`text-sm font-bold ${Math.abs(totalDiff - r.ours) > 2 ? TEXT[price(r.ours, totalDiff)] : 'text-slate-500 font-normal'}`}>
                 차이 {won(totalDiff - r.ours)}원{totalDiff > r.ours + 2 ? ' (명세서가 더 비쌈)' : totalDiff < r.ours - 2 ? ' (명세서가 더 쌈)' : ''}</span>
@@ -197,7 +199,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                 <span className="text-sm text-red-600 font-bold">명세서 합계({won(r.printedTotal)})가 줄 합계({won(r.stLinesTotal)})와 다름</span>}
             </div>
 
-            <table className="w-full text-xs">
+            <div className="overflow-x-auto"><table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
                 {['명세서 품목', '명세서 수량', '우리 발주 (환산)', '단가표 금액', '명세서 단가 (VAT 포함)', '명세서 청구 금액 (VAT 포함)', '판정'].map(h => <th key={h} className={th}>{h}</th>)}
               </tr></thead>
@@ -219,8 +221,8 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                       <td className={num}>{i.orderQty}</td>
                       <td className={`${num} ${priceK ? CELL[priceK] : ''}`}>{i.ourUnits.length ? i.ourUnits.map(won).join(' · ') : '-'}</td>
                       <td className={`${num} ${priceK ? CELL[priceK] : ''}`}>{won(i.unitIncl)}</td>
-                      <td className={num}>{won(i.total)}</td>
-                      <td className={`${td} font-bold`}><Verdict v={v} /></td>
+                      <td className={`${num} font-bold text-sm text-slate-900`}>{won(i.total)}</td>
+                      <td className={`${tdWrap} font-bold min-w-[220px]`}><Verdict v={v} /></td>
                     </tr>
                   );
                 })}
@@ -228,14 +230,14 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                   <td className={td}>택배비</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num} />
                   <td className={`${num} ${shipV.length ? CELL[worst(shipV)] : ''}`}>{shipUnits.map(won).join(' · ')}</td>
                   <td className={`${num} ${shipV.length ? CELL[worst(shipV)] : ''}`}>{won(stShipUnit)}</td>
-                  <td className={num}>{won(r.shipping.stTotal)}</td>
-                  <td className={`${td} whitespace-normal font-bold`}><Verdict v={shipV} />
+                  <td className={`${num} font-bold text-sm text-slate-900`}>{won(r.shipping.stTotal)}</td>
+                  <td className={`${tdWrap} font-bold min-w-[220px]`}><Verdict v={shipV} />
                     <span className="font-normal text-slate-500"> (합계: 기록 {won(r.shipping.ours)} / 명세서 {won(r.shipping.stTotal)})</span></td>
                 </tr>
               </tbody>
-            </table>
+            </table></div>
 
-            <table className="w-full text-xs">
+            <div className="overflow-x-auto"><table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
                 {['우리 제품', '발주 수량', '구성 (업체 품목*개수, 쉼표로 구분)', '', '단가표 금액', '명세서 단가', '단가표 합계', '명세서 청구 금액', '단가표 택배비', '차이 합계', '판정'].map((h, k) => <th key={k} className={th}>{h}</th>)}
               </tr></thead>
@@ -248,7 +250,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                     : k ? [{ t: `${k === 'loss' ? '명세서가 더 비쌈' : '단가표가 더 비쌈'} (단가표 ${won(p.ourUnit)} / 명세서 ${won(p.stUnit)})`, k }] : [];
                   return (
                     <tr key={p.id}>
-                      <td className={`${td} whitespace-normal min-w-[180px]`}>{p.name}</td>
+                      <td className={`${tdWrap} min-w-[180px]`}>{p.name}</td>
                       <td className={num}>{p.qty}</td>
                       <td className={`${td} min-w-[260px]`}>
                         <input value={edits[p.id] ?? partsText(p.parts)} onChange={e => setEdits(x => ({ ...x, [p.id]: e.target.value }))}
@@ -261,21 +263,21 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                       <td className={`${num} ${k ? CELL[k] : ''}`}>{won(p.ourUnit)}</td>
                       <td className={`${num} ${k ? CELL[k] : ''}`}>{won(p.stUnit) || '-'}</td>
                       <td className={num}>{won(p.ourUnit * p.qty)}</td>
-                      <td className={`${num} font-bold`}>{p.stUnit == null ? '-' : won(p.stUnit * p.qty)}</td>
+                      <td className={`${num} font-bold text-sm text-slate-900`}>{p.stUnit == null ? '-' : won(p.stUnit * p.qty)}</td>
                       <td className={num}>{won(p.shipUnit)}</td>
                       <td className={`${num} ${p.diff ? CELL[k ?? 'check'] : ''}`}>{won(p.diff)}</td>
-                      <td className={`${td} font-bold`}><Verdict v={v} /></td>
+                      <td className={`${tdWrap} font-bold min-w-[220px]`}><Verdict v={v} /></td>
                     </tr>
                   );
                 })}
                 <tr className="bg-slate-50 font-bold">
                   <td className={td} colSpan={6}>상품 합계 (택배비 빼고)</td>
                   <td className={num}>{won(r.products.reduce((a, p) => a + p.ourUnit * p.qty, 0))}</td>
-                  <td className={num}>{won(r.products.reduce((a, p) => a + (p.stUnit ?? 0) * p.qty, 0))}</td>
+                  <td className={`${num} text-sm text-slate-900`}>{won(r.products.reduce((a, p) => a + (p.stUnit ?? 0) * p.qty, 0))}</td>
                   <td className={num} /><td className={num} /><td className={td} />
                 </tr>
               </tbody>
-            </table>
+            </table></div>
           </div>
         );
       })}
