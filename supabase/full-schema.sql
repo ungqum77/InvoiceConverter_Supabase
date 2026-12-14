@@ -462,3 +462,8 @@ alter table public.sales_records add column if not exists source           text;
 alter table public.sales_records alter column net_profit drop not null;
 
 create index if not exists sales_records_round_idx on public.sales_records (user_id, project, round_name);
+
+-- ============================================================================
+-- 거래명세서 검수 (migration-statement-check.sql 과 같은 내용)
+-- ============================================================================
+alter table public.products add column if not exists vendor_parts jsonb;

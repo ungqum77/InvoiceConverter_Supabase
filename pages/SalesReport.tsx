@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { Download, Printer, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
+import { StatementCheckPanel } from './StatementCheckPanel';
 import { SalesRecord } from '../types';
-import { fetchRoundSalesRecords, fetchProducts } from '../services/dbService';
+import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import {
   byRound, byProduct, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP,
@@ -16,7 +17,7 @@ import { writeCoopReportXlsx } from '../services/coopReportXlsx';
  * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
  * 회차가 있는 정산 기록만 센다. 이미 저장된 금액을 그대로 쓰고 새 단가로 다시 계산하지 않는다.
  */
-type Tab = 'sum' | 'coop' | 'hometax';
+type Tab = 'sum' | 'coop' | 'hometax' | 'check';
 type ProjectFilter = 'ALL' | Project;
 
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -73,6 +74,15 @@ export const SalesReport: React.FC = () => {
   const coopScope = coopRound ? coopRound.split('|').map((v, i) => (i === 0 ? PROJECT_LABEL[v as Project] ?? v : v)).join(' ')
     : from || to ? `${from || '처음'} ~ ${to || '지금'}` : '전체 기간';
 
+  /** 발주서를 잘못 만들었을 때: 그 회차의 정산(CRM) 기록을 모두 지운다. 만들어진 발주서 파일은 그대로 */
+  const deleteRound = async (r: { project: string; round: string; sales: number }) => {
+    const ids = records.filter(x => x.round_name && (x.project || 'UNKNOWN') === r.project && roundLabel(x) === r.round).map(x => x.id);
+    const label = `${PROJECT_LABEL[r.project as Project] ?? r.project} ${r.round}`;
+    if (!ids.length || !window.confirm(`${label} 정산 기록 ${ids.length}줄(매출 ${won(r.sales)}원)을 모두 삭제할까요?\n되돌릴 수 없습니다.`)) return;
+    try { await deleteSalesRecords(ids); alert(`${label} ${ids.length}줄을 삭제했습니다.`); } catch (e: any) { alert('삭제 실패: ' + e.message); }
+    load();
+  };
+
   const downloadSum = () => saveBook([
     ['회차별', [...rounds.map(r => ({
       '프로젝트': PROJECT_LABEL[r.project as Project] ?? r.project, '회차': r.round, '날짜': r.firstDate, '수량': r.qty, '매출': r.sales,
@@ -108,7 +118,7 @@ export const SalesReport: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
-        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일']] as [Tab, string][]).map(([t, label]) => (
+        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일'], ['check', '거래명세서 검수']] as [Tab, string][]).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 rounded-lg text-sm font-bold border ${tab === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>
         ))}
@@ -163,7 +173,7 @@ export const SalesReport: React.FC = () => {
             </div>
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['프로젝트', '회차', '날짜', '수량', '매출', '구매비용', '택배비', '수수료·기타', '수익', '수익률', '수익 빠진 줄'].map(h => <th key={h} className={th}>{h}</th>)}
+                {['프로젝트', '회차', '날짜', '수량', '매출', '구매비용', '택배비', '수수료·기타', '수익', '수익률', '수익 빠진 줄', ''].map(h => <th key={h} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {rounds.map(r => (
@@ -172,9 +182,12 @@ export const SalesReport: React.FC = () => {
                     <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td><td className={num}>{won(r.purchase)}</td>
                     <td className={num}>{won(r.shipping)}</td><td className={num}>{won(r.other)}</td><td className={`${num} font-bold`}>{won(r.profit)}</td>
                     <td className={num}>{pct(r.profit, r.sales)}</td><td className={`${num} text-amber-700`}>{r.missing || ''}</td>
+                    <td className={`${td} text-right`}>
+                      <button onClick={() => deleteRound(r)} title="이 회차 정산 기록 전체 삭제" className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600"><Trash2 size={13} />삭제</button>
+                    </td>
                   </tr>
                 ))}
-                {rounds.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
+                {rounds.length === 0 && <tr><td colSpan={12} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -199,6 +212,7 @@ export const SalesReport: React.FC = () => {
         </div>
       )}
 
+      {!loading && tab === 'check' && <StatementCheckPanel records={records} project={project} />}
       {!loading && tab === 'hometax' && <HometaxPanel records={records} project={project} product={productInfo} />}
 
       {!loading && tab === 'coop' && (

@@ -32,6 +32,7 @@ const mapProductFromDB = (data: any): Product => ({
   note: data.note ?? undefined,
   coopGroup: data.coop_group ?? undefined,
   ramenPacks: data.ramen_packs == null ? undefined : Number(data.ramen_packs),
+  vendorParts: Array.isArray(data.vendor_parts) ? data.vendor_parts : undefined,
 });
 
 const mapSupplierFromDB = (data: any): Supplier => ({
@@ -563,6 +564,22 @@ export const updateProduct = async (id: string, product: Partial<Product>): Prom
     if (error) throw error;
     return mapProductFromDB(data);
 };
+/** 거래명세서 검수에서 고친 제품 구성만 저장한다 (빈 배열이면 지움) */
+export const saveVendorParts = async (id: string, parts: { item: string; count: number }[]) => {
+    const { error } = await supabase.from('products').update({ vendor_parts: parts.length ? parts : null }).eq('id', id);
+    if (error) throw error;
+};
+
+/** 거래명세서 한 장을 서버 함수(Claude)로 읽는다. 엑셀은 text(CSV), 이미지·PDF 는 base64 data */
+export const readStatement = async (body: { mediaType?: string; data?: string; text?: string; suppliers: Record<string, string[]> }) => {
+    const { data, error } = await supabase.functions.invoke('read-statement', { body });
+    if (error) {
+        const detail = await (error as any).context?.json?.().catch(() => null);
+        throw new Error(detail?.error || error.message);
+    }
+    return data;
+};
+
 export const deleteProduct = async (id: string): Promise<void> => {
   if (supabase) await supabase.from('products').delete().eq('id', id);
 };
@@ -776,8 +793,11 @@ export const fetchHometaxParties = async (): Promise<Record<string, Party>> => {
 export const deleteSalesRecords = async (ids: string[]) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');
-    const { error } = await supabase.from('sales_records').delete().in('id', ids).eq('user_id', user.id);
-    if (error) throw error;
+    // id 는 URL 에 실린다: 수백 건을 한 번에 보내면 주소가 너무 길어져 실패하므로 나눠 지운다
+    for (let i = 0; i < ids.length; i += 200) {
+        const { error } = await supabase.from('sales_records').delete().in('id', ids.slice(i, i + 200)).eq('user_id', user.id);
+        if (error) throw error;
+    }
     await logActivity(user.id, 'DELETE_SALES', `${ids.length}건의 매출 기록 삭제`);
 };
 

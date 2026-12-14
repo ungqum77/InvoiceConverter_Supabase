@@ -75,6 +75,8 @@ export interface Product {
   note?: string;           // 확인 필요·비고
   coopGroup?: string;      // 축협 보고서 품목군
   ramenPacks?: number;     // 봉지라면 봉 수 (40봉 = 1박스)
+  /** 거래명세서 검수: 이 제품 1개 = 업체 품목 × 개수 (supabase/migration-statement-check.sql) */
+  vendorParts?: { item: string; count: number }[];
 }
 
 export interface SalesRecord {

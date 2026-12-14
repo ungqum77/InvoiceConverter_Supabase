@@ -20,6 +20,13 @@ import { useNavigate } from 'react-router-dom';
 const workbookSheets = (wb: XLSX.WorkBook) => wb.SheetNames.map(name => ({
   name, rows: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }) as unknown[][],
 }));
+/** 발주서 제품명 = 제품명 + 옵션. 한쪽이 다른 쪽을 이미 담고 있으면 긴 쪽 하나만 (예: 신라면 + 매운맛 → "신라면 매운맛") */
+const withOption = (name: string, option: string) => {
+  const squash = (s: string) => s.replace(/\s+/g, '');
+  if (squash(name).includes(squash(option))) return name;
+  if (squash(option).includes(squash(name))) return option;
+  return `${name} ${option}`;
+};
 const wonText = (v: number) => `${Math.round(v).toLocaleString('ko-KR')}원`;
 
 const QUANTITY_HEADERS = ['수량', '주문수량', '구매수량', '개수', 'qty', 'quantity'];
@@ -497,7 +504,8 @@ export const InvoiceConverter: React.FC = () => {
     if (order.status !== 'matched' || !order.product) return { name: '', source: 'none' };
     const product = order.product;
     if (product.useAdditionalName === true && product.additionalName) return { name: String(product.additionalName).trim(), source: 'alt_name' };
-    if (mapping.option && order.originalData[mapping.option]) return { name: String(order.originalData[mapping.option]).trim(), source: 'option_col' };
+    const option = mapping.option ? String(order.originalData[mapping.option] ?? '').trim() : '';
+    if (option) return { name: withOption(product.name, option), source: 'option_col' };
     return { name: product.name, source: 'db_name' };
   };
 
