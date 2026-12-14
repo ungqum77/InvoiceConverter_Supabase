@@ -199,7 +199,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
 
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['명세서 품목', '명세서 수량', '우리 발주 (환산)', '단가표 금액', '명세서 단가 (VAT 포함)', '금액 (VAT 포함)', '판정'].map(h => <th key={h} className={th}>{h}</th>)}
+                {['명세서 품목', '명세서 수량', '우리 발주 (환산)', '단가표 금액', '명세서 단가 (VAT 포함)', '명세서 청구 금액 (VAT 포함)', '판정'].map(h => <th key={h} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {r.items.map(i => {
@@ -237,7 +237,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
 
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['우리 제품', '발주 수량', '구성 (업체 품목*개수, 쉼표로 구분)', '', '단가표 금액', '명세서 단가', '단가표 택배비', '차이 합계', '판정'].map((h, k) => <th key={k} className={th}>{h}</th>)}
+                {['우리 제품', '발주 수량', '구성 (업체 품목*개수, 쉼표로 구분)', '', '단가표 금액', '명세서 단가', '단가표 합계', '명세서 청구 금액', '단가표 택배비', '차이 합계', '판정'].map((h, k) => <th key={k} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {r.products.map(p => {
@@ -260,12 +260,20 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                       </td>
                       <td className={`${num} ${k ? CELL[k] : ''}`}>{won(p.ourUnit)}</td>
                       <td className={`${num} ${k ? CELL[k] : ''}`}>{won(p.stUnit) || '-'}</td>
+                      <td className={num}>{won(p.ourUnit * p.qty)}</td>
+                      <td className={`${num} font-bold`}>{p.stUnit == null ? '-' : won(p.stUnit * p.qty)}</td>
                       <td className={num}>{won(p.shipUnit)}</td>
                       <td className={`${num} ${p.diff ? CELL[k ?? 'check'] : ''}`}>{won(p.diff)}</td>
                       <td className={`${td} font-bold`}><Verdict v={v} /></td>
                     </tr>
                   );
                 })}
+                <tr className="bg-slate-50 font-bold">
+                  <td className={td} colSpan={6}>상품 합계 (택배비 빼고)</td>
+                  <td className={num}>{won(r.products.reduce((a, p) => a + p.ourUnit * p.qty, 0))}</td>
+                  <td className={num}>{won(r.products.reduce((a, p) => a + (p.stUnit ?? 0) * p.qty, 0))}</td>
+                  <td className={num} /><td className={num} /><td className={td} />
+                </tr>
               </tbody>
             </table>
           </div>
