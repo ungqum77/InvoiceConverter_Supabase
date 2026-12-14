@@ -5,6 +5,7 @@ import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-reac
 import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
 import { StatementCheckPanel } from './StatementCheckPanel';
+import { ActualProfitPanel } from './ActualProfitPanel';
 import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
@@ -17,7 +18,7 @@ import { writeCoopReportXlsx } from '../services/coopReportXlsx';
  * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
  * 회차가 있는 정산 기록만 센다. 이미 저장된 금액을 그대로 쓰고 새 단가로 다시 계산하지 않는다.
  */
-type Tab = 'sum' | 'coop' | 'hometax' | 'check';
+type Tab = 'sum' | 'coop' | 'hometax' | 'check' | 'actual';
 type ProjectFilter = 'ALL' | Project;
 
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -160,7 +161,7 @@ export const SalesReport: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
-        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일'], ['check', '거래명세서 검수']] as [Tab, string][]).map(([t, label]) => (
+        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일'], ['check', '거래명세서 검수'], ['actual', '실제 수익 (명세서)']] as [Tab, string][]).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 rounded-lg text-sm font-bold border ${tab === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>
         ))}
@@ -340,6 +341,7 @@ export const SalesReport: React.FC = () => {
         </div>
       )}
 
+      {!loading && tab === 'actual' && <ActualProfitPanel records={records} project={project} />}
       {!loading && tab === 'check' && <StatementCheckPanel records={records} project={project} />}
       {!loading && tab === 'hometax' && <HometaxPanel records={records} project={project} product={productInfo} />}
 

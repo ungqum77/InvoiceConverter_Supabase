@@ -580,6 +580,45 @@ export const readStatement = async (body: { mediaType?: string; data?: string; t
     return data;
 };
 
+/* ── 업체 거래명세서 보관함 (migration-vendor-statements.sql) ───────────── */
+export interface VendorStatementRow {
+    id: string; supplier: string; doc_date: string | null; project: string | null; round_label: string | null; round_how: string | null;
+    total: number; shipping: number; file_name: string; file_path: string; parsed: any; created_at: string;
+}
+export const fetchVendorStatements = async (): Promise<VendorStatementRow[]> => {
+    const { data, error } = await supabase.from('vendor_statements').select('*').order('doc_date', { ascending: false, nullsFirst: false });
+    if (error) throw error;
+    return (data || []).map((r: any) => ({ ...r, total: Number(r.total), shipping: Number(r.shipping) }));
+};
+/** 원본 파일을 저장소에 올리고 읽은 결과를 저장한다. 저장소 경로는 영문 (한글 파일명은 file_name 에) */
+export const saveVendorStatement = async (file: File, row: Omit<VendorStatementRow, 'id' | 'file_path' | 'created_at' | 'file_name'>) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('인증이 만료되었습니다.');
+    const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+    const up = await supabase.storage.from('statements').upload(path, file, { contentType: file.type || undefined });
+    if (up.error) throw up.error;
+    const { data, error } = await supabase.from('vendor_statements')
+        .insert({ user_id: user.id, ...row, file_name: file.name, file_path: path }).select().single();
+    if (error) { await supabase.storage.from('statements').remove([path]); throw error; }
+    return data as VendorStatementRow;
+};
+export const updateVendorStatement = async (id: string, patch: Partial<Pick<VendorStatementRow, 'supplier' | 'project' | 'round_label' | 'round_how'>>) => {
+    const { error } = await supabase.from('vendor_statements').update(patch).eq('id', id);
+    if (error) throw error;
+};
+export const deleteVendorStatement = async (row: Pick<VendorStatementRow, 'id' | 'file_path'>) => {
+    const { error } = await supabase.from('vendor_statements').delete().eq('id', row.id);
+    if (error) throw error;
+    await supabase.storage.from('statements').remove([row.file_path]);
+};
+/** 원본 파일 열기용 임시 주소 (10분) */
+export const vendorStatementUrl = async (path: string) => {
+    const { data, error } = await supabase.storage.from('statements').createSignedUrl(path, 600);
+    if (error) throw error;
+    return data.signedUrl;
+};
+
 export const deleteProduct = async (id: string): Promise<void> => {
   if (supabase) await supabase.from('products').delete().eq('id', id);
 };

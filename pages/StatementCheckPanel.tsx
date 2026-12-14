@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { Product, SalesRecord } from '../types';
 import { fetchProducts, readStatement, saveVendorParts } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
-import { roundLabel } from '../services/report';
+import { roundLabel, supplierOf } from '../services/report';
+import { statementFileBody, STATEMENT_ACCEPT, usePastedImages } from '../services/statementFile';
 import { checkSupplier, norm, OrderedProduct, Part, parseParts, partsText, Statement } from '../services/statementCheck';
 
 /**
@@ -26,21 +26,6 @@ const Verdict = ({ v }: { v: V[] }) => (v.length
   : <span className="text-green-700 font-normal">맞음</span>);
 
 const won = (n: number | null | undefined) => (n == null ? '' : Math.round(n).toLocaleString('ko-KR'));
-const supplierOf = (r: SalesRecord) => r.settle_supplier || r.supplier_name || '(공급처 없음)';
-
-const fileBody = async (f: File) => {
-  if (/\.(xlsx|xls|csv)$/i.test(f.name)) {
-    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
-    return { text: wb.SheetNames.map(n => `## ${n}\n${XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })}`).join('\n\n') };
-  }
-  const data = await new Promise<string>((ok, fail) => {
-    const r = new FileReader();
-    r.onload = () => ok(String(r.result).split(',')[1]);
-    r.onerror = () => fail(r.error);
-    r.readAsDataURL(f);
-  });
-  return { mediaType: f.type || 'application/pdf', data };
-};
 
 export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'ALL' | Project }> = ({ records, project }) => {
   const [products, setProducts] = useState(new Map<string, Product>());
@@ -82,28 +67,14 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
     const added = Array.from(list).map((f, i) => ({ f, doc: { id: Date.now() + i, name: f.name, status: 'reading', supplier: '' } as Doc }));
     setDocs(d => [...d, ...added.map(a => a.doc)]);
     await Promise.all(added.map(async ({ f, doc }) => {
-      const next: Partial<Doc> = await readStatement({ ...(await fileBody(f)), suppliers: catalog })
+      const next: Partial<Doc> = await readStatement({ ...(await statementFileBody(f)), suppliers: catalog })
         .then((st: Statement) => ({ status: 'done' as const, st, supplier: supplierNames.includes(st.supplier) ? st.supplier : '' }))
         .catch((e: any) => ({ status: 'error' as const, error: e.message }));
       setDocs(d => d.map(x => (x.id === doc.id ? { ...x, ...next } : x)));
     }));
   };
 
-  // 캡처한 화면을 Ctrl+V 로 붙여넣으면 이미지 명세서로 올린다 (글자 붙여넣기는 그대로 둔다)
-  const addRef = useRef(addFiles);
-  addRef.current = addFiles;
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const time = new Date().toTimeString().slice(0, 8);
-      const images = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
-        .map((f, i) => new File([f], `붙여넣은 캡처 ${time}${i ? `-${i + 1}` : ''}.${f.type.split('/')[1] || 'png'}`, { type: f.type }));
-      if (!images.length) return;
-      e.preventDefault();
-      addRef.current(images);
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, []);
+  usePastedImages(addFiles);
 
   /** 구성: 화면에서 고친 것 → 저장된 것 → AI 제안 */
   const partsFor = (p: OrderedProduct, sts: Statement[]): { parts: Part[]; source: string } => {
@@ -139,7 +110,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
             {rounds.map(r => <option key={r} value={r}>{r.split('|').map((v, i) => (i === 0 ? PROJECT_LABEL[v as Project] ?? v : v)).join(' ')}</option>)}
           </select></label>
         <label className="flex items-center gap-1.5">거래명세서 (엑셀·이미지·PDF, 여러 개)
-          <input type="file" multiple accept=".xlsx,.xls,.csv,.pdf,image/png,image/jpeg,image/webp" disabled={!round}
+          <input type="file" multiple accept={STATEMENT_ACCEPT} disabled={!round}
             onChange={e => { addFiles(e.target.files); e.target.value = ''; }} className="text-xs" /></label>
         <span className="text-xs text-slate-500">캡처한 화면은 이 화면에서 <b>Ctrl+V</b>로 붙여넣거나, 파일을 끌어다 놓아도 됩니다. AI(Claude)가 읽고, 한 장에 수십 초 걸립니다.</span>
       </div>
