@@ -182,15 +182,23 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                 {(() => {
                   const shipUnits = [...new Set(r.products.map(p => Math.round(p.shipUnit)))].sort((a, b) => b - a);
                   const stShipUnit = r.shipping.stQty ? r.shipping.stTotal / r.shipping.stQty : null;
-                  const shipBad = Math.abs(r.shipping.stTotal - r.shipping.ours) > 2;
+                  // 박스당 단가로 비교한다. 단가표 택배비가 0원인 제품은 따로 알린다 (합계만 비교하면 0원 때문에 '더 쌈'으로 잘못 보인다)
+                  const paid = shipUnits.filter(u => u > 0);
+                  const zero = r.shipping.stTotal > 0 ? r.products.filter(p => Math.round(p.shipUnit) === 0) : [];
+                  const unitMsg = stShipUnit == null ? (r.shipping.ours > 0 ? '명세서에 택배비 없음' : '')
+                    : paid.filter(u => Math.abs(u - stShipUnit) > 1).map(u =>
+                      `${u > stShipUnit ? '단가표가 더 비쌈' : '단가표가 더 쌈'} (박스당 단가표 ${won(u)} / 명세서 ${won(stShipUnit)}, ${r.shipping.stQty}박스면 ${won(u * r.shipping.stQty)} / ${won(r.shipping.stTotal)})`).join(' · ');
+                  const zeroMsg = zero.length ? `단가표 택배비 0원: ${zero.map(p => p.name).join(', ')}` : '';
+                  const shipBad = !!(unitMsg || zeroMsg);
                   return (
                     <tr className="text-slate-600">
                       <td className={td}>택배비</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num} />
                       <td className={`${num} ${shipBad ? bad : ''}`}>{shipUnits.map(won).join(' · ')}</td>
                       <td className={`${num} ${shipBad ? bad : ''}`}>{won(stShipUnit)}</td>
                       <td className={num}>{won(r.shipping.stTotal)}</td>
-                      <td className={`${td} ${shipBad ? 'text-red-600 font-bold' : 'text-green-700'}`}>
-                        {shipBad ? `${r.shipping.ours > r.shipping.stTotal ? '단가표가 더 비쌈' : '단가표가 더 쌈'} (단가표 기록 ${won(r.shipping.ours)} / 명세서 ${won(r.shipping.stTotal)}, 차이 ${won(r.shipping.stTotal - r.shipping.ours)})` : `맞음 (${won(r.shipping.ours)})`}</td>
+                      <td className={`${td} whitespace-normal ${shipBad ? 'text-red-600 font-bold' : 'text-green-700'}`}>
+                        {shipBad ? [unitMsg, zeroMsg].filter(Boolean).join(' · ') : '맞음'}
+                        <span className="font-normal text-slate-500"> (합계: 기록 {won(r.shipping.ours)} / 명세서 {won(r.shipping.stTotal)})</span></td>
                     </tr>
                   );
                 })()}
