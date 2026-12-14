@@ -46,10 +46,12 @@ export interface ItemRow {
   unitIncl: number | null; // 부가세 포함 개당 금액
   total: number;           // 부가세 포함 줄 금액
   mathOk: boolean | null;  // 단가 × 수량 = 금액 인지 (단가나 금액이 없으면 null)
+  ourUnits: number[];      // 단가표 금액을 이 품목 1개로 환산한 값 (한 품목으로만 된 제품에서만 알 수 있다)
 }
 export interface ProductRow {
   id: string; name: string; qty: number; parts: Part[];
-  ourUnit: number;          // 정산 기록 단가 (구매비용 ÷ 수량)
+  ourUnit: number;          // 단가표 금액 (정산 기록의 구매비용 ÷ 수량)
+  shipUnit: number;         // 단가표 택배비 (정산 기록의 택배비 ÷ 수량)
   stUnit: number | null;    // 명세서 단가로 구성대로 더한 값 (구성이 없거나 품목을 못 찾으면 null)
   diff: number | null;      // (우리 − 명세서) × 수량
 }
@@ -81,7 +83,7 @@ export const checkSupplier = (products: OrderedProduct[], partsOf: (p: OrderedPr
       stLinesTotal += totals[i];
       if (l.isShipping) { stShipQty += l.qty; stShipTotal += totals[i]; return; }
       const k = norm(l.item);
-      const row = items.get(k) ?? { item: l.item, stQty: 0, orderQty: 0, unitIncl: null, total: 0, mathOk: null };
+      const row = items.get(k) ?? { item: l.item, stQty: 0, orderQty: 0, unitIncl: null, total: 0, mathOk: null, ourUnits: [] as number[] };
       const amount = l.supply || 0;
       const ok = l.unitPrice > 0 && amount > 0 ? near(l.unitPrice * l.qty, amount) || near(l.unitPrice * l.qty, amount + l.vat) : null;
       row.stQty = (row.stQty ?? 0) + l.qty;
@@ -97,14 +99,19 @@ export const checkSupplier = (products: OrderedProduct[], partsOf: (p: OrderedPr
     const parts = partsOf(p);
     parts.forEach(part => {
       const k = norm(part.item);
-      const row = items.get(k) ?? { item: part.item, stQty: null, orderQty: 0, unitIncl: null, total: 0, mathOk: null };
+      const row = items.get(k) ?? { item: part.item, stQty: null, orderQty: 0, unitIncl: null, total: 0, mathOk: null, ourUnits: [] as number[] };
       row.orderQty += p.qty * part.count;
       items.set(k, row);
     });
     const ourUnit = p.qty ? p.purchase / p.qty : 0;
+    if (parts.length === 1) {
+      const row = items.get(norm(parts[0].item))!;
+      const u = Math.round(ourUnit / parts[0].count);
+      if (!row.ourUnits.includes(u)) row.ourUnits.push(u);
+    }
     const units = parts.map(part => items.get(norm(part.item))?.unitIncl);
     const stUnit = parts.length && units.every(u => u != null) ? Math.round(parts.reduce((a, part, i) => a + part.count * units[i]!, 0)) : null;
-    return { id: p.id, name: p.name, qty: p.qty, parts, ourUnit, stUnit, diff: stUnit == null ? null : Math.round((ourUnit - stUnit) * p.qty) };
+    return { id: p.id, name: p.name, qty: p.qty, parts, ourUnit, shipUnit: p.qty ? p.shipping / p.qty : 0, stUnit, diff: stUnit == null ? null : Math.round((ourUnit - stUnit) * p.qty) };
   });
 
   const itemRows = [...items.values()];

@@ -42,4 +42,10 @@ assert.equal(bad.products[0].stUnit, null);
 const docVat = checkSupplier([], () => [], [{ ...st, docVat: 100, printedTotal: 1100, lines: [line('A', 1, 1000, 1000, 0)] }]);
 assert.equal(docVat.stLinesTotal, 1100);
 
+// 한 품목으로만 된 제품은 단가표 금액을 업체 품목 1개로 환산해 보여 준다 (500g x 2 세트 7,400 → 3,700)
+const one = checkSupplier([{ id: 'd', name: '동태 x2', qty: 21, purchase: 155400, shipping: 98700 }], () => [{ item: '동태알곤이탕 500g', count: 2 }],
+  [{ ...st, printedTotal: null, lines: [line('동태알곤이탕 500g', 42, 3700, 155400, 0)] }]);
+assert.deepEqual(one.items[0].ourUnits, [3700]);
+assert.equal(one.products[0].shipUnit, 4700);
+
 console.log('statementCheck ok');

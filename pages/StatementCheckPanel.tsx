@@ -157,35 +157,49 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
 
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['명세서 품목', '명세서 수량', '우리 발주 (환산)', '개당 (VAT 포함)', '금액 (VAT 포함)', '판정'].map(h => <th key={h} className={th}>{h}</th>)}
+                {['명세서 품목', '명세서 수량', '우리 발주 (환산)', '단가표 금액', '명세서 단가 (VAT 포함)', '금액 (VAT 포함)', '판정'].map(h => <th key={h} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {r.items.map(i => {
-                  const verdict = i.stQty == null ? '명세서에 없음' : i.orderQty === 0 ? '발주에 없음'
-                    : i.stQty !== i.orderQty ? '수량 다름' : i.mathOk === false ? '단가×수량 ≠ 금액' : '';
+                  const priceBad = i.unitIncl != null && i.ourUnits.some(u => Math.abs(u - i.unitIncl!) > 1);
+                  const verdict = [
+                    i.stQty == null ? '명세서에 없음' : i.orderQty === 0 ? '발주에 없음' : i.stQty !== i.orderQty ? `수량 다름 (발주 ${i.orderQty} / 명세서 ${i.stQty})` : '',
+                    priceBad ? `${i.ourUnits.every(u => u > i.unitIncl!) ? '단가표가 더 비쌈' : i.ourUnits.every(u => u < i.unitIncl!) ? '단가표가 더 쌈' : '단가 다름'} (단가표 ${i.ourUnits.map(won).join('·')} / 명세서 ${won(i.unitIncl)})` : '',
+                    i.mathOk === false ? '단가×수량 ≠ 금액' : '',
+                  ].filter(Boolean).join(' · ');
                   return (
                     <tr key={i.item}>
                       <td className={td}>{i.item}</td>
                       <td className={`${num} ${i.stQty !== i.orderQty ? bad : ''}`}>{i.stQty ?? '-'}</td>
                       <td className={num}>{i.orderQty}</td>
-                      <td className={num}>{won(i.unitIncl)}</td>
+                      <td className={`${num} ${priceBad ? bad : ''}`}>{i.ourUnits.length ? i.ourUnits.map(won).join(' · ') : '-'}</td>
+                      <td className={`${num} ${priceBad ? bad : ''}`}>{won(i.unitIncl)}</td>
                       <td className={num}>{won(i.total)}</td>
                       <td className={`${td} ${verdict ? 'text-red-600 font-bold' : 'text-green-700'}`}>{verdict || '맞음'}</td>
                     </tr>
                   );
                 })}
-                <tr className="text-slate-600">
-                  <td className={td}>택배비</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num} />
-                  <td className={num} /><td className={num}>{won(r.shipping.stTotal)}</td>
-                  <td className={`${td} ${Math.abs(r.shipping.stTotal - r.shipping.ours) > 2 ? 'text-red-600 font-bold' : 'text-green-700'}`}>
-                    우리 기록 {won(r.shipping.ours)}원{Math.abs(r.shipping.stTotal - r.shipping.ours) > 2 ? ` (차이 ${won(r.shipping.stTotal - r.shipping.ours)})` : ''}</td>
-                </tr>
+                {(() => {
+                  const shipUnits = [...new Set(r.products.map(p => Math.round(p.shipUnit)))].sort((a, b) => b - a);
+                  const stShipUnit = r.shipping.stQty ? r.shipping.stTotal / r.shipping.stQty : null;
+                  const shipBad = Math.abs(r.shipping.stTotal - r.shipping.ours) > 2;
+                  return (
+                    <tr className="text-slate-600">
+                      <td className={td}>택배비</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num} />
+                      <td className={`${num} ${shipBad ? bad : ''}`}>{shipUnits.map(won).join(' · ')}</td>
+                      <td className={`${num} ${shipBad ? bad : ''}`}>{won(stShipUnit)}</td>
+                      <td className={num}>{won(r.shipping.stTotal)}</td>
+                      <td className={`${td} ${shipBad ? 'text-red-600 font-bold' : 'text-green-700'}`}>
+                        {shipBad ? `${r.shipping.ours > r.shipping.stTotal ? '단가표가 더 비쌈' : '단가표가 더 쌈'} (단가표 기록 ${won(r.shipping.ours)} / 명세서 ${won(r.shipping.stTotal)}, 차이 ${won(r.shipping.stTotal - r.shipping.ours)})` : `맞음 (${won(r.shipping.ours)})`}</td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
 
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['우리 제품', '발주 수량', '구성 (업체 품목*개수, 쉼표로 구분)', '', '기록 단가', '명세서 기준 단가', '차이 합계', '판정'].map((h, k) => <th key={k} className={th}>{h}</th>)}
+                {['우리 제품', '발주 수량', '구성 (업체 품목*개수, 쉼표로 구분)', '', '단가표 금액', '명세서 단가', '단가표 택배비', '차이 합계', '판정'].map((h, k) => <th key={k} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {r.products.map(p => {
@@ -204,11 +218,12 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                         <span className="text-slate-400 mr-1">{source}</span>
                         {canSave && <button onClick={() => save(p.id, p.parts)} className="text-blue-600 underline">저장</button>}
                       </td>
-                      <td className={num}>{won(p.ourUnit)}</td>
+                      <td className={`${num} ${unitBad ? bad : ''}`}>{won(p.ourUnit)}</td>
                       <td className={`${num} ${unitBad ? bad : ''}`}>{won(p.stUnit) || '-'}</td>
+                      <td className={num}>{won(p.shipUnit)}</td>
                       <td className={`${num} ${p.diff ? bad : ''}`}>{won(p.diff)}</td>
                       <td className={`${td} ${unitBad ? 'text-red-600 font-bold' : 'text-green-700'}`}>
-                        {p.stUnit == null ? (p.parts.length ? '명세서에서 품목 못 찾음' : '명세서에 없음') : unitBad ? (p.ourUnit < p.stUnit ? '단가표가 더 쌈' : '단가표가 더 비쌈') : '맞음'}
+                        {p.stUnit == null ? (p.parts.length ? '명세서에서 품목 못 찾음' : '명세서에 없음') : unitBad ? `${p.ourUnit < p.stUnit ? '단가표가 더 쌈' : '단가표가 더 비쌈'} (단가표 ${won(p.ourUnit)} / 명세서 ${won(p.stUnit)})` : '맞음'}
                       </td>
                     </tr>
                   );
