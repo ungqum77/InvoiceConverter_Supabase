@@ -107,7 +107,7 @@ export const Shipments: React.FC = () => {
   useEffect(() => { reload(); }, []);
 
   /**
-   * 키토·다온 주문서 올리기: 파일을 보관하고(같은 회차 예전 파일은 바꿈), 송장이 있는 줄은 저장한다.
+   * 키토·다온 주문서 올리기: 새 주문이 있으면 원본으로 보관하고(예전 원본은 지우지 않음), 송장이 있는 줄은 KEY 로 저장한다.
    * 파일에 송장이 없는 줄은 저장된 송장을 지키고, 저장된 송장이 바뀌면 먼저 묻는다.
    */
   const onUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -136,7 +136,7 @@ export const Shipments: React.FC = () => {
         await saveShipments(x.rows);
         if (x.changed.length) await clearParcelStatus(x.changed);
         const kept = await saveOrderFile(x.f, x.f.name, x.keyHeader, x.rows.map(r => r.order_key));
-        msgs.push(`${x.f.name}: 주문 ${x.rows.length}건 (송장 있음 ${x.rows.filter(r => r.tracking_no).length}건) 저장, ${kept === 'partial' ? '일부만 담긴 파일이라 원본으로 보관하지 않음' : kept === 'replaced' ? '같은 회차 원본을 새 파일로 바꿈' : '원본 보관'}`);
+        msgs.push(`${x.f.name}: 주문 ${x.rows.length}건 (송장 있음 ${x.rows.filter(r => r.tracking_no).length}건) 저장, ${kept === 'known' ? '이미 보관된 원본의 주문이라 송장만 업데이트' : '새 원본으로 보관'}`);
       } catch (err: any) { msgs.push(`${x.f.name}: 저장 실패 ${err.message}`); }
     }
     setBusy('불러오는 중…');
@@ -159,7 +159,7 @@ export const Shipments: React.FC = () => {
   });
 
   /** 보관한 원본 파일에 지금 저장된 송장·택배사를 채워 같은 이름으로 내려받는다 */
-  const downloadOriginal = (f: OrderFileRow) => working('파일 만드는 중…', async () => {
+  const fillAndDownload = async (f: OrderFileRow) => {
     {
       const wb = XLSX.read(await downloadOrderFile(f.file_path), { type: 'array' });
       const ws = wb.Sheets[wb.SheetNames[0]];
@@ -177,6 +177,15 @@ export const Shipments: React.FC = () => {
       XLSX.writeFile(wb, f.file_name);
       return `${f.file_name}: 주문 ${aoa.length - 1}줄 중 ${filled}줄에 송장을 채웠습니다.`;
     }
+  };
+  const downloadOriginal = (f: OrderFileRow) => working('파일 만드는 중…', () => fillAndDownload(f));
+  const downloadAll = () => working('파일 만드는 중…', async () => {
+    const msgs: string[] = [];
+    for (const [i, f] of scopedFiles.entries()) {
+      setBusy(`파일 만드는 중 ${i + 1} / ${scopedFiles.length}`);
+      msgs.push(await fillAndDownload(f).catch((e: any) => `${f.file_name}: 실패 ${e.message}`));
+    }
+    return msgs.join('\n');
   });
 
   const projects = useMemo(() => [...new Set(parcels.map(p => p.project).filter(Boolean))].sort(), [parcels]);
@@ -236,7 +245,7 @@ export const Shipments: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Truck size={24} /> 보낸 택배</h1>
-          <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 키토·다온 주문서(송장이 찍혀 있어도, 없어도 됨)를 바로 올리세요. 같은 회차 파일을 다시 올리면 새 파일로 바뀝니다. 같은 송장번호(합포장)는 한 줄이고 받는 사람을 모두 적습니다. 직접배송은 사람마다 한 줄입니다. 상태를 누르면 자세한 기록을 보고, 제목을 누르면 정렬합니다. 연필을 눌러 송장·택배사를 고치고 저장하면, 보관한 키토·다온 원본 주문서에 채워 양식 그대로 내려받을 수 있습니다.</p>
+          <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 키토·다온 주문서(송장이 찍혀 있어도, 없어도 됨)를 바로 올리세요. 처음 올린 원본은 계속 보관되고, 나중에 올린 파일은 주문 KEY 로 송장·택배사만 업데이트합니다. 같은 송장번호(합포장)는 한 줄이고 받는 사람을 모두 적습니다. 직접배송은 사람마다 한 줄입니다. 상태를 누르면 자세한 기록을 보고, 제목을 누르면 정렬합니다. 연필을 눌러 송장·택배사를 고치고 저장하면, 보관한 키토·다온 원본 주문서에 채워 양식 그대로 내려받을 수 있습니다.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={reload}>새로고침</Button>
@@ -271,7 +280,10 @@ export const Shipments: React.FC = () => {
 
       {showFiles && (
         <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-sm">
-          <div className="font-bold text-slate-800">보관한 원본 주문서 {project || round ? `(${[PROJECT_NAME[project] ?? project, round].filter(Boolean).join(' ')})` : ''}</div>
+          <div className="flex flex-wrap items-center gap-2">
+          {scopedFiles.length > 1 && <Button size="sm" icon={<Download size={14} />} disabled={editCount > 0} onClick={downloadAll}>{scopedFiles.length}개 모두 내려받기</Button>}
+          <div className="font-bold text-slate-800 order-first">보관한 원본 주문서 {project || round ? `(${[PROJECT_NAME[project] ?? project, round].filter(Boolean).join(' ')})` : ''}</div>
+          </div>
           <p className="text-xs text-slate-500 break-keep">지금 저장된 송장번호·택배사를 채워 원래 파일 이름과 양식 그대로 내려받습니다. 택배사·운송장번호 열이 없으면 맨 뒤에 붙입니다. 칸 색·글꼴 같은 서식은 빠질 수 있습니다.</p>
           {editCount > 0 && <div className="text-amber-700 font-bold">고친 내용을 먼저 저장해야 파일에 들어갑니다.</div>}
           {!scopedFiles.length && <div className="text-slate-400 break-keep">보관한 원본이 없습니다. '키토·다온 주문서 올리기'로 올리거나, 송장 변환·'택배사, 송장번호 입력하기'를 하면 자동으로 보관됩니다.</div>}

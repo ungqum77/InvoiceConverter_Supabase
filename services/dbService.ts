@@ -3,7 +3,7 @@ import { supabase } from './supabase';
 import type { SupplierHistoryEntry } from './project';
 import type { Party } from './hometax/types';
 import { parcelGroups } from './parcel';
-import { fileReplacePlan } from './trackingMatch';
+import { isKnownFile } from './trackingMatch';
 import { Product, InvoiceTemplate, UserProfile, Tier, ActivityLog, SalesRecord, AppSettings, AnalyticsEvent, BlogPost, UserGuide, Supplier, ProductGroup } from '../types';
 
 export type { AppSettings };
@@ -1116,14 +1116,12 @@ export const fetchOrderFiles = async (): Promise<OrderFileRow[]> => {
     if (error) throw error;
     return data || [];
 };
-/** 원본을 저장소에 올린다. 일부만 담은 파일은 보관하지 않고, 같은 회차 예전 파일은 바꾼다 (fileReplacePlan) */
-export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]): Promise<'partial' | 'replaced' | 'kept'> => {
+/** 원본을 저장소에 올린다. 주문이 모두 이미 보관된 파일이면 보관하지 않는다. 예전 원본은 지우지 않는다 */
+export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]): Promise<'known' | 'stored'> => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');
     const keySet = new Set(keys);
-    const plan = fileReplacePlan([...keySet], await fetchOrderFiles());
-    if (plan.kind === 'partial') return plan.kind;
-    const old = plan.replace;
+    if (isKnownFile([...keySet], await fetchOrderFiles())) return 'known';
     const ext = (fileName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
     // shortcut: 거래명세서용 'statements' 버킷(관리자 전용)을 같이 쓴다. 용량이 커지면 버킷을 나눈다
     const path = `${user.id}/orders/${crypto.randomUUID()}.${ext}`;
@@ -1131,11 +1129,7 @@ export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: str
     if (up.error) throw up.error;
     const { error } = await supabase.from('order_files').insert({ user_id: user.id, file_name: fileName, file_path: path, key_header: keyHeader, order_keys: [...keySet] });
     if (error) { await supabase.storage.from('statements').remove([path]); throw error; }
-    if (old.length) {
-        await supabase.from('order_files').delete().in('id', old.map(f => f.id));
-        await supabase.storage.from('statements').remove(old.map(f => f.file_path));
-    }
-    return plan.kind;
+    return 'stored';
 };
 export const downloadOrderFile = async (path: string) => {
     const { data, error } = await supabase.storage.from('statements').download(path);
