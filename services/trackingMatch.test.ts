@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import XLSX from 'xlsx';
 import JSZip from 'jszip';
-import { findOriginalKeyCol, pickCourierKeyCol, buildTrackingMap, splitKeys, duplicateKeys, keyText } from './trackingMatch.ts';
+import { findOriginalKeyCol, pickCourierKeyCol, buildTrackingMap, splitKeys, duplicateKeys, keyText, shipmentsFromSheet } from './trackingMatch.ts';
 import { cellRef, multiKeyCells, paintCells } from './xlsxPaint.ts';
 
 // KEY 열 찾기: 키토 상품발주번호, 다온 상품주문번호. 주문번호는 고르지 않는다
@@ -39,3 +39,17 @@ assert.match(await z.file('xl/worksheets/sheet1.xml')!.async('string'), /<c r="B
 assert.equal(XLSX.utils.sheet_to_json(XLSX.read(painted).Sheets.Sheet1, { header: 1 })[2][1], 'K2, K3'); // 값은 그대로
 
 console.log('trackingMatch.test.ts OK');
+
+// 송장 찍힌 주문서 → 보낸 택배: 합포장 KEY 는 KEY 마다, 송장 없는 줄은 뺀다
+{
+  const sheet = [
+    ['상품주문번호', '수취인명', '수취인연락처', '배송지', '상품명', '옵션정보', '수량', '택배사', '송장번호'],
+    ['A1, A2', '홍길동', '010', '서울시 어딘가', '전복죽', '3개입', '2', 'CJ대한통운', '123456789012'],
+    ['A3', '김철수', '010', '부산', '전복', '', '1', '', ''],
+  ];
+  const { rows, error } = shipmentsFromSheet(sheet);
+  if (error) throw new Error(error);
+  if (rows.length !== 2 || rows[1].order_key !== 'A2' || rows[0].tracking_no !== '123456789012') throw new Error('shipmentsFromSheet: ' + JSON.stringify(rows));
+  if (rows[0].receiver !== '홍길동' || rows[0].product !== '전복죽 / 3개입' || rows[0].qty !== 2 || rows[0].courier !== 'CJ대한통운') throw new Error('shipmentsFromSheet cols: ' + JSON.stringify(rows[0]));
+  if (!shipmentsFromSheet([['이름', '송장번호']]).error) throw new Error('KEY 열 없을 때 오류가 나야 함');
+}

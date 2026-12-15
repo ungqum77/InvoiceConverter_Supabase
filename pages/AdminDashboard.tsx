@@ -406,7 +406,7 @@ create policy "Admins full access posts" on public.blog_posts for all using ( ex
                 
                 <div className="flex flex-col sm:flex-row gap-3 items-end sm:items-center">
                     <button onClick={() => navigate('/admin/match')} className="px-4 py-2 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-lg shadow-indigo-200 transition-all flex items-center justify-center gap-2 whitespace-nowrap">
-                        <Merge size={16}/> 배송 매칭 도구
+                        <Merge size={16}/> 택배사, 송장번호 입력하기
                     </button>
 
                     <div className="flex bg-slate-100 p-1 rounded-lg overflow-x-auto max-w-full">

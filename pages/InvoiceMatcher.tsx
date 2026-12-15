@@ -5,13 +5,13 @@ import { Button } from '../components/Button';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import {
-  findOriginalKeyCol, pickCourierKeyCol, findHeaderCol, buildTrackingMap, duplicateKeys, keyText, splitKeys,
+  findOriginalKeyCol, pickCourierKeyCol, findHeaderCol, buildTrackingMap, duplicateKeys, keyText, splitKeys, shipmentCols, shipmentOf,
 } from '../services/trackingMatch';
 import { cellRef } from '../services/xlsxPaint';
 import { saveShipments, ShipmentRow } from '../services/dbService';
 
 /**
- * 송장번호 되돌려 넣기 (관리자 전용)
+ * 택배사, 송장번호 입력하기 (관리자 전용)
  * 원본 주문서 1개 + 업체가 운송장번호를 채운 발주서 여러 개 → 원본 주문서에 택배사·운송장번호를 채운다.
  * KEY: 키토 = 상품발주번호, 다온 = 상품주문번호. 원본 파일의 다른 시트·시트 이름·칸 모양은 그대로 둔다.
  */
@@ -120,11 +120,7 @@ export const InvoiceMatcher: React.FC = () => {
     if (tCol < 0) { tCol = range.e.c + 1; set(tCol, 0, '운송장번호'); }
 
     const recvCol = headers.findIndex(h => /수령인|수령자|수취인|받는/.test(h));
-    const addrCol = headers.findIndex(h => /주소|배송지/.test(h) && !/우편|메일/.test(h));
-    const prodCol = headers.findIndex(h => /상품명|제품명/.test(h));
-    const optCol = headers.findIndex(h => /옵션/.test(h));
-    const qtyCol = headers.findIndex(h => /수량/.test(h));
-    const cell = (row: unknown[], c: number) => (c >= 0 ? String(row?.[c] ?? '').trim() : '');
+    const sCols = { ...shipmentCols(headers), key: origKeyCol, courier: cCol, tracking: tCol };
     const shipments: ShipmentRow[] = [];
     let filled = 0, kept = 0;
     const missing: Result['missing'] = [];
@@ -133,10 +129,7 @@ export const InvoiceMatcher: React.FC = () => {
       if (!key) return;
       const hit = map.get(key);
       const tracking = hit?.tracking ?? keyText(row?.[tCol]);
-      if (tracking) shipments.push({
-        order_key: key, tracking_no: tracking, courier: hit?.courier || cell(row, cCol), receiver: cell(row, recvCol), address: cell(row, addrCol),
-        product: [cell(row, prodCol), cell(row, optCol)].filter(Boolean).join(' / '), qty: Math.round(Number(cell(row, qtyCol))) || null,
-      });
+      if (tracking) shipments.push(shipmentOf(row, sCols, key, tracking, hit?.courier));
       if (!hit) {
         if (keyText(row?.[tCol])) kept++;   // 원래 송장번호가 있던 줄은 그대로 둔다
         else missing.push({ key, receiver: recvCol >= 0 ? String(row?.[recvCol] ?? '') : '' });
@@ -166,7 +159,7 @@ export const InvoiceMatcher: React.FC = () => {
       <div className="flex items-center gap-3">
         <div className="p-2 bg-indigo-100 text-indigo-600 rounded-lg"><Merge size={24} /></div>
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">송장번호 되돌려 넣기</h1>
+          <h1 className="text-2xl font-bold text-slate-900">택배사, 송장번호 입력하기</h1>
           <p className="text-sm text-slate-500">원본 주문서에 업체 발주서의 택배사·운송장번호를 KEY(키토 상품발주번호, 다온 상품주문번호)로 맞춰 채웁니다.</p>
         </div>
       </div>

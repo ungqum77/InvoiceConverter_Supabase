@@ -1016,13 +1016,24 @@ export const saveBackMargin = async (row: BackMarginRow) => {
 
 /* ── 보낸 택배 (migration-shipments.sql) ───────────── */
 export interface ShipmentRow { order_key: string; courier: string; tracking_no: string; receiver: string; address: string; product: string; qty: number | null }
-/** 같은 주문 KEY 는 새 송장으로 덮어쓴다 */
-export const saveShipments = async (rows: ShipmentRow[]) => {
+/** 같은 주문 KEY 는 새 송장으로 덮어쓴다 (한 번에 같은 KEY 가 두 번 오면 DB 가 거절하므로 뒤의 것만 남긴다) */
+export const saveShipments = async (all: ShipmentRow[]) => {
+    const rows = [...new Map(all.map(r => [r.order_key, r])).values()];
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');
     for (let i = 0; i < rows.length; i += 500) {
         const { error } = await supabase.from('shipments')
             .upsert(rows.slice(i, i + 500).map(r => ({ ...r, user_id: user.id })), { onConflict: 'user_id,order_key' });
+        if (error) throw error;
+    }
+};
+/** 발주서를 만들 때 주문을 먼저 등록한다 (송장번호 ''). 이미 있는 주문은 건드리지 않아 저장된 송장번호가 지워지지 않는다 */
+export const registerShipments = async (rows: ShipmentRow[]) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('인증이 만료되었습니다.');
+    for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supabase.from('shipments')
+            .upsert(rows.slice(i, i + 500).map(r => ({ ...r, user_id: user.id })), { onConflict: 'user_id,order_key', ignoreDuplicates: true });
         if (error) throw error;
     }
 };
@@ -1033,7 +1044,7 @@ export const fetchTrackingByKey = async (): Promise<Map<string, string>> => {
     for (let from = 0; ; from += PAGE) {
         const { data, error } = await supabase.from('shipments').select('order_key,tracking_no').order('id').range(from, from + PAGE - 1);
         if (error) throw error;
-        (data || []).forEach((r: any) => out.set(r.order_key, r.tracking_no));
+        (data || []).forEach((r: any) => { if (r.tracking_no) out.set(r.order_key, r.tracking_no); });
         if (!data || data.length < PAGE) break;
     }
     return out;

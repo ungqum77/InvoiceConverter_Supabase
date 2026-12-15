@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { UploadCloud, FileSpreadsheet, ArrowRight, Download, AlertCircle, CheckCircle2, User, Users, Tag, Loader2, Lock, Youtube, X, ExternalLink, Search, ListFilter, TestTube, DollarSign, Calendar, FolderInput, HardDrive, FolderTree, ChevronRight, Check, FolderOpen } from 'lucide-react';
 import { Button } from '../components/Button';
-import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport, fetchSupplierHistory } from '../services/dbService';
+import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, registerShipments, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport, fetchSupplierHistory } from '../services/dbService';
 import { InvoiceRow, MatchedOrder, Product, ColumnMapping, SalesRecord, Supplier, InvoiceTemplate } from '../types';
 import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, normalizeHeader, normalizeAddress, normalizePhone } from '../services/headerMatch';
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
@@ -817,6 +817,17 @@ export const InvoiceConverter: React.FC = () => {
       return { fileGroups, templateMap, salesRecordsToSave };
   };
 
+  /** 보낸 택배 목록에 주문을 먼저 등록한다 (송장번호는 '택배사, 송장번호 입력하기' 때 채운다). 주문 KEY 열이 없으면 하지 않는다 */
+  const registerOrders = async () => {
+    if (!mapping.orderId) return;
+    const cell = (o: MatchedOrder, h: string) => (h ? String(o.originalData[h] ?? '').trim() : '');
+    const rows = matchedData.filter(o => o.status === 'matched' && o.product?.templateId).map(o => ({
+      order_key: cell(o, mapping.orderId), tracking_no: '', courier: '', receiver: cell(o, mapping.receiver), address: cell(o, mapping.address),
+      product: getResolvedProductName(o).name, qty: o.quantity || null,
+    })).filter(r => r.order_key);
+    try { await registerShipments(rows); } catch (e: any) { alert('보낸 택배 등록 실패 (발주서 파일은 그대로 만들어졌습니다): ' + e.message); }
+  };
+
   const saveCrmDataOnly = async (records: any[]) => {
       if (saveToCrm && records.length > 0) {
           if (!round.roundName.trim() && !window.confirm('회차를 입력하지 않았습니다. 회차 없이 정산 기록을 저장할까요?\n(취소하면 파일만 만들고 기록은 저장하지 않습니다)')) return;
@@ -878,6 +889,7 @@ export const InvoiceConverter: React.FC = () => {
       zip.file(`${datePath}/00_정산요약_${now.getDate()}.xlsx`, XLSX.write(summaryWb, { bookType: 'xlsx', type: 'array' }));
 
       await saveCrmDataOnly(salesRecordsToSave);
+      await registerOrders();
       const content = await zip.generateAsync({ type: "blob" });
       const a = document.createElement('a'); a.href = URL.createObjectURL(content); a.download = `송장변환_${now.getFullYear()}${now.getMonth()+1}${now.getDate()}.zip`; a.click();
     } catch (e: any) { alert("다운로드 오류: " + e.message); } finally { setIsDownloading(false); }
@@ -1060,6 +1072,7 @@ export const InvoiceConverter: React.FC = () => {
           await sw.close();
 
           await saveCrmDataOnly(salesRecordsToSave);
+          await registerOrders();
 
           if (renamedFiles.length > 0) {
               alert(

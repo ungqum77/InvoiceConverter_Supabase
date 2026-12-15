@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Truck } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { RefreshCw, Search, Truck, Upload } from 'lucide-react';
 import { Button } from '../components/Button';
-import { fetchShipments, trackParcels, saveParcelStatus, ShipmentFull, ParcelEvent } from '../services/dbService';
+import { fetchShipments, trackParcels, saveParcelStatus, saveShipments, ShipmentFull, ParcelEvent } from '../services/dbService';
+import { shipmentsFromSheet } from '../services/trackingMatch';
 import { carrierOf, PARCEL_STATUSES } from '../services/parcel';
 
 /**
- * 보낸 택배 (관리자 전용): 송장번호 되돌려 넣기 때 저장한 목록. 같은 송장번호(합포장)는 한 줄로 보인다.
+ * 보낸 택배 (관리자 전용). 쌓이는 길: 송장 변환(발주서 만들 때 주문 등록) → 택배사, 송장번호 입력하기(송장 채움),
+ * 또는 이 화면에서 송장이 찍힌 주문서를 바로 올린다. 같은 송장번호(합포장)는 한 줄로 보인다.
  * 상태는 서버 함수 track-parcel 로 택배사 홈페이지에서 조회한다. 배송완료는 다시 조회하지 않는다.
  */
 type Parcel = {
-  tracking: string; courier: string; receiver: string; address: string; products: string[]; orders: number;
+  id: string; tracking: string; courier: string; receiver: string; address: string; products: string[]; orders: number;
   date: string; status: string | null; events: ParcelEvent[] | null; checkedAt: string | null;
 };
 const BATCH = 10;
@@ -18,18 +21,24 @@ const SHOW = 500;
 const TONE: Record<string, string> = {
   집하: 'bg-amber-50 text-amber-700 border-amber-200', 배송중: 'bg-blue-50 text-blue-700 border-blue-200',
   배송완료: 'bg-green-50 text-green-700 border-green-200', 정보없음: 'bg-slate-50 text-slate-500 border-slate-200',
+  '송장 대기': 'bg-white text-slate-400 border-dashed border-slate-300',
 };
+const STATUSES = ['송장 대기', ...PARCEL_STATUSES];
+/** 송장번호가 없으면 '송장 대기', 아직 조회 안 했으면 '정보없음' 으로 센다 */
+const statusOf = (p: Parcel) => (!p.tracking ? '송장 대기' : p.status ?? '정보없음');
 
 const group = (rows: ShipmentFull[]): Parcel[] => {
   const map = new Map<string, Parcel>();
   for (const r of rows) {
-    const p = map.get(r.tracking_no) ?? {
-      tracking: r.tracking_no, courier: r.courier, receiver: r.receiver, address: r.address, products: [], orders: 0,
+    // 송장번호가 아직 없는 주문은 주문마다 한 줄
+    const id = r.tracking_no || `대기:${r.order_key}`;
+    const p = map.get(id) ?? {
+      id, tracking: r.tracking_no, courier: r.courier, receiver: r.receiver, address: r.address, products: [], orders: 0,
       date: r.created_at.slice(0, 10), status: r.status, events: r.status_detail, checkedAt: r.checked_at,
     };
     p.products.push(r.qty && r.qty > 1 ? `${r.product} ×${r.qty}` : r.product);
     p.orders++;
-    map.set(r.tracking_no, p);
+    map.set(id, p);
   }
   return [...map.values()];
 };
@@ -41,6 +50,7 @@ export const Shipments: React.FC = () => {
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [progress, setProgress] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = async () => {
     setLoading(true);
@@ -48,14 +58,34 @@ export const Shipments: React.FC = () => {
   };
   useEffect(() => { load(); }, []);
 
+  /** 송장이 찍힌 주문서·발주서를 바로 올려 저장한다 (송장 변환·입력하기를 거치지 않았을 때) */
+  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const rows = [], errors: string[] = [];
+    for (const f of files) {
+      try {
+        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        // 송장번호는 화면에 보이는 글자 그대로 (앞자리 0, 긴 숫자 보존)
+        const r = shipmentsFromSheet(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }) as unknown[][]);
+        if (r.error) errors.push(`${f.name}: ${r.error}`); else rows.push(...r.rows);
+      } catch (err: any) { errors.push(`${f.name}: ${err.message}`); }
+    }
+    try {
+      if (rows.length) await saveShipments(rows);
+      alert([`송장 ${rows.length}건을 저장했습니다.`, ...errors].join('\n'));
+    } catch (err: any) { alert('저장 실패: ' + err.message); }
+    load();
+  };
+
   const filtered = useMemo(() => {
     const q = query.replace(/\s+/g, '').toLowerCase();
-    return parcels.filter(p => (!status || (p.status ?? '정보없음') === status)
+    return parcels.filter(p => (!status || statusOf(p) === status)
       && (!q || [p.tracking, p.receiver, p.address, p.courier, ...p.products].join('|').replace(/\s+/g, '').toLowerCase().includes(q)));
   }, [parcels, query, status]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    parcels.forEach(p => { const s = p.status ?? '조회 전'; c[s] = (c[s] ?? 0) + 1; });
+    parcels.forEach(p => { const s = statusOf(p); c[s] = (c[s] ?? 0) + 1; });
     return c;
   }, [parcels]);
 
@@ -80,7 +110,7 @@ export const Shipments: React.FC = () => {
     setProgress(targets.length < list.length ? `택배사를 모르는 ${list.length - targets.length}건은 건너뛰었습니다 (CJ·롯데·로젠·우체국만)` : '');
   };
 
-  const pending = filtered.filter(p => p.status !== '배송완료');
+  const pending = filtered.filter(p => p.tracking && p.status !== '배송완료');
   const th = 'px-2 py-2 text-left font-bold whitespace-nowrap';
   const td = 'px-2 py-1.5 border-b border-slate-100 align-top';
 
@@ -89,10 +119,12 @@ export const Shipments: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Truck size={24} /> 보낸 택배</h1>
-          <p className="text-sm text-slate-500 mt-1 break-keep">송장번호 되돌려 넣기를 할 때 저장됩니다. 같은 송장번호(합포장)는 한 줄입니다. 상태를 누르면 자세한 기록을 봅니다.</p>
+          <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 송장이 찍힌 주문서를 바로 올리세요. 같은 송장번호(합포장)는 한 줄이고, 상태를 누르면 자세한 기록을 봅니다.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={load}>새로고침</Button>
+          <Button variant="secondary" size="sm" icon={<Upload size={14} />} onClick={() => fileRef.current?.click()}>송장 찍힌 주문서 올리기</Button>
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple className="hidden" onChange={onUpload} />
           <Button size="sm" icon={<Truck size={14} />} disabled={!!progress.startsWith('조회 중') || !pending.length} onClick={() => track(pending)}>
             배송완료 아닌 {pending.length}건 상태 조회
           </Button>
@@ -100,10 +132,10 @@ export const Shipments: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {['', ...PARCEL_STATUSES].map(s => (
+        {['', ...STATUSES].map(s => (
           <button key={s} onClick={() => setStatus(s)}
             className={`px-3 py-1.5 rounded-lg font-bold border ${status === s ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>
-            {s || `전체 ${parcels.length}`}{s ? ` ${s === '정보없음' ? (counts['정보없음'] ?? 0) + (counts['조회 전'] ?? 0) : counts[s] ?? 0}` : ''}
+            {s || `전체 ${parcels.length}`}{s ? ` ${counts[s] ?? 0}` : ''}
           </button>
         ))}
         <div className="relative ml-auto">
@@ -122,9 +154,9 @@ export const Shipments: React.FC = () => {
           <tbody>
             {loading && <tr><td colSpan={7} className="p-8 text-center text-slate-400">불러오는 중…</td></tr>}
             {!loading && filtered.slice(0, SHOW).map(p => {
-              const s = p.status ?? '정보없음';
+              const s = statusOf(p);
               return (
-                <React.Fragment key={p.tracking}>
+                <React.Fragment key={p.id}>
                   <tr>
                     <td className={`${td} whitespace-nowrap`}>{p.date}</td>
                     <td className={`${td} whitespace-nowrap`}>{p.courier}</td>
@@ -135,13 +167,15 @@ export const Shipments: React.FC = () => {
                       {p.products.join(', ')}{p.orders > 1 && <span className="ml-1 text-amber-700">(합포장 {p.orders}건)</span>}
                     </td>
                     <td className={`${td} whitespace-nowrap`}>
-                      <button onClick={() => { setOpen(open === p.tracking ? null : p.tracking); if (!p.events?.length && carrierOf(p.courier)) track([p]); }}
-                        className={`px-2.5 py-1 rounded-full border font-bold ${TONE[s] ?? TONE['정보없음']}`} title="자세히 보기">
-                        {p.status ?? '조회 전'}
-                      </button>
+                      {p.tracking ? (
+                        <button onClick={() => { setOpen(open === p.id ? null : p.id); if (!p.events?.length && carrierOf(p.courier)) track([p]); }}
+                          className={`px-2.5 py-1 rounded-full border font-bold ${TONE[s] ?? TONE['정보없음']}`} title="자세히 보기">
+                          {p.status ?? '조회 전'}
+                        </button>
+                      ) : <span className={`px-2.5 py-1 rounded-full border font-bold ${TONE[s]}`}>{s}</span>}
                     </td>
                   </tr>
-                  {open === p.tracking && (
+                  {open === p.id && (
                     <tr><td colSpan={7} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
                       {!carrierOf(p.courier) && <div className="text-amber-700">"{p.courier || '택배사 없음'}"은(는) 조회할 수 없습니다 (CJ·롯데·로젠·우체국만).</div>}
                       {p.events?.length ? (
@@ -161,7 +195,7 @@ export const Shipments: React.FC = () => {
                 </React.Fragment>
               );
             })}
-            {!loading && !filtered.length && <tr><td colSpan={7} className="p-8 text-center text-slate-400">보낸 택배가 없습니다. 송장번호 되돌려 넣기를 하면 여기에 쌓입니다.</td></tr>}
+            {!loading && !filtered.length && <tr><td colSpan={7} className="p-8 text-center text-slate-400">보낸 택배가 없습니다. 송장이 찍힌 주문서를 올리거나, 발주서를 만들면 여기에 쌓입니다.</td></tr>}
           </tbody>
         </table>
         {filtered.length > SHOW && <div className="p-3 text-xs text-slate-500">앞의 {SHOW}건만 보입니다. 검색이나 상태로 좁혀 주세요. (상태 조회는 {pending.length}건 전부 합니다)</div>}

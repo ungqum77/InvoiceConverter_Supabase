@@ -1,5 +1,5 @@
 /**
- * 송장번호 되돌려 넣기: 업체가 운송장번호를 채운 발주서들 → 원본 주문서.
+ * 택배사, 송장번호 입력하기: 업체가 운송장번호를 채운 발주서들 → 원본 주문서.
  * 주문 KEY: 키토 = 상품발주번호, 다온 = 상품주문번호 (각 주문 줄마다 하나뿐인 값).
  * 묶음배송 줄은 KEY 칸에 "A, B" 처럼 여러 개가 들어 있어 나눠서 같은 송장번호를 넣는다.
  */
@@ -65,4 +65,42 @@ export const duplicateKeys = (keys: string[]) => {
   const seen = new Set<string>(), dup = new Set<string>();
   keys.forEach(k => { if (!k) return; if (seen.has(k)) dup.add(k); seen.add(k); });
   return [...dup];
+};
+
+/** 주문서 머리글에서 보낸 택배 정보 열을 찾는다 (없으면 -1) */
+export const shipmentCols = (headers: unknown[]) => {
+  const h = headers.map(x => String(x ?? ''));
+  const find = (re: RegExp, not?: RegExp) => h.findIndex(x => re.test(x) && !(not && not.test(x)));
+  return {
+    key: findOriginalKeyCol(h),
+    courier: find(/택배사/),
+    tracking: find(/운송장|송장번호/),
+    receiver: find(/수령인|수령자|수취인|받는/, /전화|연락|휴대|주소|우편/),
+    address: find(/주소|배송지/, /우편|메일/),
+    product: find(/상품명|제품명/),
+    option: find(/옵션/),
+    qty: find(/수량/),
+  };
+};
+export type ShipmentCols = ReturnType<typeof shipmentCols>;
+
+/** 주문서 한 줄 → 보낸 택배 한 건. 송장번호가 아직 없으면 tracking 은 '' */
+export const shipmentOf = (row: unknown[], c: ShipmentCols, key: string, tracking = '', courier = '') => {
+  const cell = (i: number) => (i >= 0 ? String(row?.[i] ?? '').trim() : '');
+  return {
+    order_key: key, tracking_no: tracking || keyText(row?.[c.tracking] ?? ''), courier: courier || cell(c.courier),
+    receiver: cell(c.receiver), address: cell(c.address),
+    product: [cell(c.product), cell(c.option)].filter(Boolean).join(' / '), qty: Math.round(Number(cell(c.qty).replace(/[^\d.]/g, ''))) || null,
+  };
+};
+
+/** 송장번호가 찍힌 주문서·발주서 → 보낸 택배 목록. 합포장으로 KEY 가 여러 개 적힌 칸은 KEY 마다 한 건 */
+export const shipmentsFromSheet = (aoa: unknown[][]) => {
+  const c = shipmentCols(aoa[0] ?? []);
+  if (c.key < 0 || c.tracking < 0) return { rows: [], error: `${c.key < 0 ? '주문 KEY 열(상품발주번호·상품주문번호)' : '운송장번호 열'}을 찾지 못했습니다.` };
+  const rows = aoa.slice(1).flatMap(r => {
+    const tracking = keyText(r?.[c.tracking]);
+    return tracking ? splitKeys(r?.[c.key]).map(k => shipmentOf(r, c, k, tracking)) : [];
+  });
+  return { rows };
 };
