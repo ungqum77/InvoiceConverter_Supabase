@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { ArrowDown, ArrowUp, Download, ExternalLink, Pencil, RefreshCw, Search, Truck, Upload } from 'lucide-react';
 import { Button } from '../components/Button';
+import { BusyOverlay } from '../components/BusyOverlay';
 import {
   fetchShipments, trackParcels, saveParcelStatus, saveShipments, clearParcelStatus, updateShipmentTracking, fetchOrderRounds,
   fetchOrderFiles, saveOrderFile, downloadOrderFile, OrderFileRow, ShipmentFull, ShipmentRow, ParcelEvent,
@@ -71,7 +72,6 @@ export const Shipments: React.FC = () => {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const [progress, setProgress] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean } | null>(null);
   const [show, setShow] = useState(SHOW);
   const [project, setProject] = useState('');
@@ -83,23 +83,39 @@ export const Shipments: React.FC = () => {
   const [showFiles, setShowFiles] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [busy, setBusy] = useState<string | null>(null);
+  /** 일하는 동안 로딩을 띄우고, 끝나면 로딩을 내린 뒤에 알림을 보여 준다 */
+  const working = async (label: string, job: () => Promise<string | void>) => {
+    setBusy(label);
+    await new Promise(r => setTimeout(r, 30)); // 무거운 일 전에 로딩부터 그려지게
+    let msg: string | void;
+    try { msg = await job(); } catch (e: any) { msg = '실패: ' + e.message; }
+    setBusy(null);
+    if (msg) setTimeout(() => alert(msg), 30);
+  };
+
+  /** DB 에 저장된 목록만 다시 읽는다 (택배사 조회는 하지 않음) */
   const load = async () => {
     setLoading(true);
     try {
       const [rows, rounds, list] = await Promise.all([fetchShipments(), fetchOrderRounds(), fetchOrderFiles()]);
       setParcels(group(rows, rounds));
       setFiles(list);
-    } catch (e: any) { alert('불러오기 실패: ' + e.message); } finally { setLoading(false); }
+    } finally { setLoading(false); }
   };
-  useEffect(() => { load(); }, []);
+  const reload = () => working('불러오는 중…', load);
+  useEffect(() => { reload(); }, []);
 
   /**
    * 키토·다온 주문서 올리기: 파일을 보관하고(같은 회차 예전 파일은 바꿈), 송장이 있는 줄은 저장한다.
    * 파일에 송장이 없는 줄은 저장된 송장을 지키고, 저장된 송장이 바뀌면 먼저 묻는다.
    */
-  const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const list: File[] = Array.from(e.target.files ?? []);
     e.target.value = '';
+    if (list.length) working(`주문서 ${list.length}개 읽는 중…`, () => uploadFiles(list));
+  };
+  const uploadFiles = async (list: File[]) => {
     const saved = new Map<string, Edit>();
     parcels.forEach(p => p.keys.forEach(k => saved.set(k, { courier: p.courier, tracking: p.tracking })));
     const read: { f: File; keyHeader: string; rows: ShipmentRow[] }[] = [], msgs: string[] = [];
@@ -114,20 +130,22 @@ export const Shipments: React.FC = () => {
     const merged = read.map(x => ({ ...x, ...mergeWithSaved(x.rows, saved) }));
     const changed = merged.flatMap(x => x.changed);
     if (changed.length && !window.confirm(`이미 저장된 송장 ${changed.length}건이 파일 내용으로 바뀝니다.\n(화면에서 고친 송장이면 예전 값으로 돌아갈 수 있습니다)\n\n계속할까요?`)) return;
-    for (const x of merged) {
+    for (const [i, x] of merged.entries()) {
+      setBusy(`저장 중 ${i + 1} / ${merged.length}: ${x.f.name}`);
       try {
         await saveShipments(x.rows);
         if (x.changed.length) await clearParcelStatus(x.changed);
-        await saveOrderFile(x.f, x.f.name, x.keyHeader, x.rows.map(r => r.order_key));
-        msgs.push(`${x.f.name}: 주문 ${x.rows.length}건 (송장 있음 ${x.rows.filter(r => r.tracking_no).length}건) 저장, 원본 보관`);
+        const kept = await saveOrderFile(x.f, x.f.name, x.keyHeader, x.rows.map(r => r.order_key));
+        msgs.push(`${x.f.name}: 주문 ${x.rows.length}건 (송장 있음 ${x.rows.filter(r => r.tracking_no).length}건) 저장, ${kept === 'partial' ? '일부만 담긴 파일이라 원본으로 보관하지 않음' : kept === 'replaced' ? '같은 회차 원본을 새 파일로 바꿈' : '원본 보관'}`);
       } catch (err: any) { msgs.push(`${x.f.name}: 저장 실패 ${err.message}`); }
     }
-    alert(msgs.join('\n'));
-    load();
+    setBusy('불러오는 중…');
+    await load();
+    return msgs.join('\n');
   };
 
   const editCount = Object.keys(edits).length;
-  const saveEdits = async () => {
+  const saveEdits = () => working(`수정한 ${editCount}줄 저장 중…`, async () => {
     setSaving(true);
     try {
       for (const [id, ed] of Object.entries(edits) as [string, Edit][]) {
@@ -136,19 +154,20 @@ export const Shipments: React.FC = () => {
       }
       setEdits({});
       await load();
-    } catch (e: any) { alert('저장 실패: ' + e.message); } finally { setSaving(false); }
-  };
+      return '저장했습니다.';
+    } finally { setSaving(false); }
+  });
 
   /** 보관한 원본 파일에 지금 저장된 송장·택배사를 채워 같은 이름으로 내려받는다 */
-  const downloadOriginal = async (f: OrderFileRow) => {
-    try {
+  const downloadOriginal = (f: OrderFileRow) => working('파일 만드는 중…', async () => {
+    {
       const wb = XLSX.read(await downloadOrderFile(f.file_path), { type: 'array' });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }) as unknown[][];
       const byKey = new Map<string, Edit>();
       parcels.forEach(p => p.keys.forEach(k => byKey.set(k, { courier: p.courier, tracking: p.tracking })));
       const { writes, filled, error } = trackingWrites(aoa, f.key_header, k => byKey.get(k));
-      if (error) { alert(error); return; }
+      if (error) return error;
       const range = XLSX.utils.decode_range(ws['!ref'] ?? 'A1');
       for (const w of writes) {
         ws[cellRef(w.c, w.r)] = { t: 's', v: w.v };
@@ -156,9 +175,9 @@ export const Shipments: React.FC = () => {
       }
       ws['!ref'] = XLSX.utils.encode_range(range);
       XLSX.writeFile(wb, f.file_name);
-      alert(`${f.file_name}: 주문 ${aoa.length - 1}줄 중 ${filled}줄에 송장을 채웠습니다.`);
-    } catch (e: any) { alert('내려받기 실패: ' + e.message); }
-  };
+      return `${f.file_name}: 주문 ${aoa.length - 1}줄 중 ${filled}줄에 송장을 채웠습니다.`;
+    }
+  });
 
   const projects = useMemo(() => [...new Set(parcels.map(p => p.project).filter(Boolean))].sort(), [parcels]);
   const roundsOf = useMemo(() => [...new Set<string>(parcels.filter(p => !project || p.project === project).map(p => p.round).filter(Boolean))]
@@ -182,10 +201,11 @@ export const Shipments: React.FC = () => {
   }, [scoped]);
 
   /** 조회해서 화면과 DB 에 적는다 */
-  const track = async (list: Parcel[]) => {
+  const track = (list: Parcel[]) => working('배송 상태 조회 중…', async () => {
     const targets = list.filter(p => carrierOf(p.courier));
+    let failedCount = 0;
     for (let i = 0; i < targets.length; i += BATCH) {
-      setProgress(`조회 중 ${i} / ${targets.length}`);
+      if (targets.length > BATCH) setBusy(`배송 상태 조회 중 ${i} / ${targets.length}`);
       const batch = targets.slice(i, i + BATCH);
       try {
         const results = await trackParcels(batch.map(p => ({ carrier: carrierOf(p.courier)!, tracking: p.tracking })));
@@ -197,10 +217,14 @@ export const Shipments: React.FC = () => {
         }));
         const failed = results.filter(r => r.error);
         if (failed.length) console.warn('배송 조회 실패', failed);
-      } catch (e: any) { alert('조회 실패: ' + e.message); break; }
+        failedCount += failed.length;
+      } catch (e: any) { return `조회 실패 (${i}건까지 했습니다): ${e.message}`; }
     }
-    setProgress(targets.length < list.length ? `바로 조회 못 하는 택배사 ${list.length - targets.length}건은 건너뛰었습니다. 상태를 누르면 네이버에서 볼 수 있습니다.` : '');
-  };
+    if (list.length === 1) return; // 한 줄 조회는 펼친 기록으로 충분
+    return [`${targets.length}건 조회를 마쳤습니다.`,
+      failedCount ? `${failedCount}건은 택배사 사이트에서 답이 없어 예전 상태로 두었습니다.` : '',
+      targets.length < list.length ? `바로 조회 못 하는 택배사 ${list.length - targets.length}건은 건너뛰었습니다. 상태를 누르면 네이버에서 볼 수 있습니다.` : ''].filter(Boolean).join('\n');
+  });
 
   const pending = filtered.filter(p => p.tracking && !p.direct && p.status !== '배송완료');
   const th = 'px-2 py-2 text-left font-bold whitespace-nowrap';
@@ -208,17 +232,18 @@ export const Shipments: React.FC = () => {
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-8 min-h-screen space-y-4">
+      <BusyOverlay text={busy} />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Truck size={24} /> 보낸 택배</h1>
           <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 키토·다온 주문서(송장이 찍혀 있어도, 없어도 됨)를 바로 올리세요. 같은 회차 파일을 다시 올리면 새 파일로 바뀝니다. 같은 송장번호(합포장)는 한 줄이고 받는 사람을 모두 적습니다. 직접배송은 사람마다 한 줄입니다. 상태를 누르면 자세한 기록을 보고, 제목을 누르면 정렬합니다. 연필을 눌러 송장·택배사를 고치고 저장하면, 보관한 키토·다온 원본 주문서에 채워 양식 그대로 내려받을 수 있습니다.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={load}>새로고침</Button>
+          <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={reload}>새로고침</Button>
           <Button variant="secondary" size="sm" icon={<Upload size={14} />} onClick={() => fileRef.current?.click()} title="여러 파일을 한꺼번에 고를 수 있습니다">키토·다온 주문서 올리기</Button>
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple className="hidden" onChange={onUpload} />
           <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => setShowFiles(v => !v)}>원본 양식으로 내려받기 ({scopedFiles.length})</Button>
-          <Button size="sm" icon={<Truck size={14} />} disabled={!!progress.startsWith('조회 중') || !pending.length} onClick={() => track(pending)}>
+          <Button size="sm" icon={<Truck size={14} />} disabled={!!busy || !pending.length} onClick={() => track(pending)}>
             배송완료 아닌 {pending.length}건 상태 조회
           </Button>
         </div>
@@ -273,7 +298,6 @@ export const Shipments: React.FC = () => {
             className="w-64 pl-8 pr-3 py-1.5 rounded-lg border border-slate-200" />
         </div>
       </div>
-      {progress && <div className="text-sm text-blue-700">{progress}</div>}
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table className="w-full text-xs">

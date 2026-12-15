@@ -142,3 +142,17 @@ export const trackingWrites = (aoa: unknown[][], keyHeader: string, lookup: (key
   });
   return { writes, filled };
 };
+
+/**
+ * 새 주문서를 원본으로 보관할지. 예전 파일의 일부만 담은 파일(업체별 송장 정리 등)은 보관하지 않고,
+ * 예전 파일 주문의 절반 넘게 담으면 같은 회차의 새 버전으로 보고 그 파일을 바꾼다.
+ */
+export const fileReplacePlan = <F extends { order_keys: string[] }>(newKeys: string[], old: F[]) => {
+  const keys = new Set(newKeys);
+  const overlap = (f: F) => f.order_keys.filter(k => keys.has(k)).length;
+  const replace = old.filter(f => overlap(f) * 2 > f.order_keys.length);
+  if (replace.length) return { kind: 'replaced' as const, replace };
+  const known = new Set(old.flatMap(f => f.order_keys));
+  if (keys.size && [...keys].every(k => known.has(k))) return { kind: 'partial' as const, replace: [] as F[] };
+  return { kind: 'kept' as const, replace: [] as F[] };
+};

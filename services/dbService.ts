@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 import type { SupplierHistoryEntry } from './project';
 import type { Party } from './hometax/types';
 import { parcelGroups } from './parcel';
+import { fileReplacePlan } from './trackingMatch';
 import { Product, InvoiceTemplate, UserProfile, Tier, ActivityLog, SalesRecord, AppSettings, AnalyticsEvent, BlogPost, UserGuide, Supplier, ProductGroup } from '../types';
 
 export type { AppSettings };
@@ -1115,12 +1116,14 @@ export const fetchOrderFiles = async (): Promise<OrderFileRow[]> => {
     if (error) throw error;
     return data || [];
 };
-/** 원본을 저장소에 올린다. 주문 KEY 가 하나라도 겹치는 예전 파일(같은 회차)은 새 파일로 바꾼다 */
-export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]) => {
+/** 원본을 저장소에 올린다. 일부만 담은 파일은 보관하지 않고, 같은 회차 예전 파일은 바꾼다 (fileReplacePlan) */
+export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]): Promise<'partial' | 'replaced' | 'kept'> => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');
     const keySet = new Set(keys);
-    const old = (await fetchOrderFiles()).filter(f => f.order_keys.some(k => keySet.has(k)));
+    const plan = fileReplacePlan([...keySet], await fetchOrderFiles());
+    if (plan.kind === 'partial') return plan.kind;
+    const old = plan.replace;
     const ext = (fileName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
     // shortcut: 거래명세서용 'statements' 버킷(관리자 전용)을 같이 쓴다. 용량이 커지면 버킷을 나눈다
     const path = `${user.id}/orders/${crypto.randomUUID()}.${ext}`;
@@ -1132,6 +1135,7 @@ export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: str
         await supabase.from('order_files').delete().in('id', old.map(f => f.id));
         await supabase.storage.from('statements').remove(old.map(f => f.file_path));
     }
+    return plan.kind;
 };
 export const downloadOrderFile = async (path: string) => {
     const { data, error } = await supabase.storage.from('statements').download(path);

@@ -80,3 +80,19 @@ console.log('trackingMatch.test.ts OK');
   assert.ok(trackingWrites([['이름']], '없는열', look).error);
   console.log('trackingWrites OK');
 }
+
+{
+  const { fileReplacePlan } = await import('./trackingMatch.ts');
+  const r11 = { id: '11', order_keys: ['a', 'b', 'c', 'd'] }, r12 = { id: '12', order_keys: ['e', 'f', 'g', 'h'] };
+  // 11차·12차에 걸친 일부 파일 (불고기세트만) → 둘 다 지키고 보관 안 함
+  assert.equal(fileReplacePlan(['a', 'e'], [r11, r12]).kind, 'partial');
+  assert.equal(fileReplacePlan(['a', 'b'], [r11]).kind, 'partial');
+  // 같은 회차 새 버전 (주문 추가·취소) → 바꿈
+  assert.deepEqual(fileReplacePlan(['a', 'b', 'c', 'x'], [r11, r12]).replace.map(f => f.id), ['11']);
+  assert.deepEqual(fileReplacePlan(['a', 'b', 'c', 'd'], [r11]).replace.map(f => f.id), ['11']);
+  // 겹치지 않음 → 따로 보관
+  assert.equal(fileReplacePlan(['x', 'y'], [r11, r12]).kind, 'kept');
+  // 예전에 잘못 보관된 일부 파일은 전체 원본이 오면 바뀜
+  assert.deepEqual(fileReplacePlan(['a', 'b', 'c', 'd'], [{ id: 'p', order_keys: ['a', 'b'] }]).replace.map(f => f.id), ['p']);
+  console.log('fileReplacePlan OK');
+}
