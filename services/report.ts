@@ -153,14 +153,15 @@ export const byProduct = (records: SalesRecord[]): ProductTotal[] => {
   return [...map.values()].sort((a, b) => b.qty - a.qty);
 };
 
-/** 공급처별 판매 수량·매출 (매출 큰 순) */
-export const bySupplier = (records: SalesRecord[]) => {
-  const map = new Map<string, { name: string; qty: number; sales: number }>();
+/** 공급처별 판매 수량·매출 (매출 큰 순). isAppliance 를 주면 그중 전자제품 매출도 센다 */
+export const bySupplier = (records: SalesRecord[], isAppliance: (r: SalesRecord) => boolean = () => false) => {
+  const map = new Map<string, { name: string; qty: number; sales: number; appliance: number }>();
   for (const r of records) {
     if (!r.round_name) continue;
     const name = supplierOf(r);
-    const t = map.get(name) ?? { name, qty: 0, sales: 0 };
+    const t = map.get(name) ?? { name, qty: 0, sales: 0, appliance: 0 };
     t.qty += r.quantity; t.sales += r.total_sales_amount;
+    if (isAppliance(r)) t.appliance += r.total_sales_amount;
     map.set(name, t);
   }
   return [...map.values()].sort((a, b) => b.sales - a.sales);

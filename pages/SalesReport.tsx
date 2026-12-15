@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LabelList, Cell } from 'recharts';
 import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
@@ -10,7 +10,7 @@ import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords, fetchBackMargins, saveBackMargin, BackMarginRow } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import {
-  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound,
+  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound, COOP_SUPPLIER, coopGroupOf, APPLIANCE,
 } from '../services/report';
 import { writeCoopReportXlsx } from '../services/coopReportXlsx';
 
@@ -29,13 +29,16 @@ const SORT_COLS: [SortKey, string][] = [['project', '프로젝트'], ['supplier'
 const cut = (s: string, n = 16) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** 가로 막대: 매출 (막대 끝에 매출·수량). onPick 을 주면 막대를 눌러 고른다 */
-const SalesBars: React.FC<{ data: { name: string; qty: number; sales: number }[]; selected?: string; onPick?: (name: string) => void }> = ({ data, selected, onPick }) => (
+/** 매출 글자. 전자제품이 있으면 괄호로 (예: 168,000,000원 (전자제품 40,000,000원)) */
+const salesText = (sales: number, appliance?: number) => `${won(sales)}원${appliance ? ` (전자제품 ${won(appliance)}원)` : ''}`;
+const SalesBars: React.FC<{ data: { name: string; qty: number; sales: number; appliance?: number }[]; selected?: string; onPick?: (name: string) => void }> = ({ data, selected, onPick }) => (
   <ResponsiveContainer width="100%" height={Math.max(120, data.length * 28 + 30)}>
-    <BarChart data={data.map(d => ({ ...d, label: `${won(d.sales)}원 · ${won(d.qty)}개` }))} layout="vertical" margin={{ left: 4, right: 150, top: 4, bottom: 4 }}>
+    <BarChart data={data.map(d => ({ ...d, label: `${salesText(d.sales, d.appliance)} · ${won(d.qty)}개` }))} layout="vertical"
+      margin={{ left: 4, right: data.some(d => d.appliance) ? 290 : 150, top: 4, bottom: 4 }}>
       <CartesianGrid horizontal={false} strokeDasharray="3 3" />
       <XAxis type="number" tickFormatter={v => `${Math.round(v / 10000).toLocaleString()}만`} tick={{ fontSize: 11 }} />
       <YAxis type="category" dataKey="name" width={150} interval={0} tick={{ fontSize: 11 }} tickFormatter={v => cut(String(v))} />
-      <Tooltip formatter={(v: number, _n, item: any) => [`${won(v)}원 · ${won(item.payload.qty)}개`, '매출']} />
+      <Tooltip formatter={(v: number, _n, item: any) => [`${salesText(v, item.payload.appliance)} · ${won(item.payload.qty)}개`, '매출']} />
       <Bar dataKey="sales" name="매출" barSize={14} radius={[0, 4, 4, 0]} cursor={onPick ? 'pointer' : undefined}
         onClick={(d: any) => onPick?.(d?.payload?.name ?? d?.name)}>
         {data.map(d => <Cell key={d.name} fill={!selected || d.name === selected ? '#2563eb' : '#bfdbfe'} />)}
@@ -136,11 +139,14 @@ export const SalesReport: React.FC = () => {
 
   // ── 업체·제품별 판매
   const drillRecs = useMemo(() => filtered.filter(r => !drillRound || `${r.project}|${roundLabel(r)}` === drillRound), [filtered, drillRound]);
-  const supplierSales = useMemo(() => bySupplier(drillRecs), [drillRecs]);
+  // 축협 전자제품: 단가표 축협 품목군이 가전제품 (없으면 K2 카테고리 가전제품)
+  const isAppliance = useCallback((r: SalesRecord) => supplierOf(r) === COOP_SUPPLIER && coopGroupOf(productInfo.get(r.product_sku.trim().toUpperCase())) === APPLIANCE, [productInfo]);
+  const supplierSales = useMemo(() => bySupplier(drillRecs, isAppliance), [drillRecs, isAppliance]);
   const supRecs = useMemo(() => drillRecs.filter(r => !drillSupplier || supplierOf(r) === drillSupplier), [drillRecs, drillSupplier]);
   const drillProducts = useMemo(() => byProduct(supRecs).sort((a, b) => b.sales - a.sales), [supRecs]);
   // 고른 범위(회차·업체)의 판매액·수익, 업체를 고르면 회차별로도
   const supRounds = useMemo(() => byRound(supRecs), [supRecs]);
+  const supAppliance = supRecs.reduce((a, r) => a + (r.round_name && isAppliance(r) ? r.total_sales_amount : 0), 0);
   const supTotal = supRounds.reduce((a, r) => ({ qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping, profit: a.profit + r.profit, missing: a.missing + r.missing }),
     { qty: 0, sales: 0, purchase: 0, shipping: 0, profit: 0, missing: 0 });
   // 표만 정렬한다 (그래프는 늘 매출 순)
@@ -321,7 +327,7 @@ export const SalesReport: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              {[['판매 수량', `${won(supTotal.qty)}개`], ['판매액 (매출)', `${won(supTotal.sales)}원`], ['구매비용', `${won(supTotal.purchase)}원`],
+              {[['판매 수량', `${won(supTotal.qty)}개`], ['판매액 (매출)', salesText(supTotal.sales, supAppliance)], ['구매비용', `${won(supTotal.purchase)}원`],
                 ['택배비', `${won(supTotal.shipping)}원`], ['수익', `${won(supTotal.profit)}원 (${pct(supTotal.profit, supTotal.sales) || '-'})`]].map(([k, v]) => (
                 <div key={k} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div className="text-xs text-slate-500">{drillSupplier || '전체 업체'} · {k}</div>

@@ -44,7 +44,10 @@ assert.equal(rounds[0].round, '17회 1차'); assert.equal(rounds[0].qty, 3); ass
 assert.equal(byProduct(records as any).length, 1);
 // 공급처별: 회차 없는 줄은 빼고, 정산 공급처로 모은다
 assert.deepEqual(bySupplier([...records, rec({ sku: 'S3', qty: 4, sales: 400, round: '17회', supplier: '설국' })] as any),
-  [{ name: '설국', qty: 4, sales: 400 }, { name: '(공급처 없음)', qty: 3, sales: 150 }]);
+  [{ name: '설국', qty: 4, sales: 400, appliance: 0 }, { name: '(공급처 없음)', qty: 3, sales: 150, appliance: 0 }]);
+// 전자제품 매출은 따로 센다
+assert.deepEqual(bySupplier([rec({ sku: 'TV', qty: 1, sales: 900, round: '17회', supplier: COOP_SUPPLIER }), rec({ sku: 'EGG', qty: 2, sales: 100, round: '17회', supplier: COOP_SUPPLIER })] as any, r => r.product_sku === 'TV'),
+  [{ name: COOP_SUPPLIER, qty: 3, sales: 1000, appliance: 900 }]);
 
 // ── 축협 보고서: 축협 줄만, 금액 = 수량 × 업체공급가, 라면 20봉 = 0.5박스
 const coopRecs = [
