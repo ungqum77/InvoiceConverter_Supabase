@@ -1077,3 +1077,57 @@ export const saveParcelStatus = async (tracking: string, status: string, events:
     const { error } = await supabase.from('shipments').update({ status, status_detail: events, checked_at: new Date().toISOString() }).eq('tracking_no', tracking);
     if (error) throw error;
 };
+
+/** 송장·택배사를 고친다. 합포장으로 묶인 주문 KEY 전체를 함께 바꾸고, 예전 조회 결과는 지운다 */
+export const updateShipmentTracking = async (orderKeys: string[], courier: string, tracking: string) => {
+    for (let i = 0; i < orderKeys.length; i += 200) {
+        const { error } = await supabase.from('shipments')
+            .update({ courier, tracking_no: tracking, status: null, status_detail: null, checked_at: null })
+            .in('order_key', orderKeys.slice(i, i + 200));
+        if (error) throw error;
+    }
+};
+/** 주문 KEY → 프로젝트·회차 (판매 기록에서) */
+export const fetchOrderRounds = async (): Promise<Map<string, { project: string; round: string }>> => {
+    const out = new Map<string, { project: string; round: string }>();
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from('sales_records').select('order_id,project,round_name,round_seq')
+            .not('order_id', 'is', null).order('id').range(from, from + PAGE - 1);
+        if (error) throw error;
+        (data || []).forEach((r: any) => out.set(r.order_id, { project: r.project || '', round: [r.round_name, r.round_seq].filter(Boolean).join(' ') }));
+        if (!data || data.length < PAGE) break;
+    }
+    return out;
+};
+
+/** 키토·다온 원본 주문서 (송장 채워 다시 내려받기용) */
+export interface OrderFileRow { id: string; file_name: string; file_path: string; key_header: string; order_keys: string[]; created_at: string }
+export const fetchOrderFiles = async (): Promise<OrderFileRow[]> => {
+    const { data, error } = await supabase.from('order_files').select('*').order('created_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+};
+/** 원본을 저장소에 올린다. 같은 주문을 담은 예전 파일(KEY 가 모두 새 파일에 있음)은 지운다 */
+export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('인증이 만료되었습니다.');
+    const keySet = new Set(keys);
+    const old = (await fetchOrderFiles()).filter(f => f.order_keys.every(k => keySet.has(k)));
+    const ext = (fileName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // shortcut: 거래명세서용 'statements' 버킷(관리자 전용)을 같이 쓴다. 용량이 커지면 버킷을 나눈다
+    const path = `${user.id}/orders/${crypto.randomUUID()}.${ext}`;
+    const up = await supabase.storage.from('statements').upload(path, file);
+    if (up.error) throw up.error;
+    const { error } = await supabase.from('order_files').insert({ user_id: user.id, file_name: fileName, file_path: path, key_header: keyHeader, order_keys: [...keySet] });
+    if (error) { await supabase.storage.from('statements').remove([path]); throw error; }
+    if (old.length) {
+        await supabase.from('order_files').delete().in('id', old.map(f => f.id));
+        await supabase.storage.from('statements').remove(old.map(f => f.file_path));
+    }
+};
+export const downloadOrderFile = async (path: string) => {
+    const { data, error } = await supabase.storage.from('statements').download(path);
+    if (error) throw error;
+    return data.arrayBuffer();
+};

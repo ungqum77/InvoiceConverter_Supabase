@@ -53,3 +53,20 @@ console.log('trackingMatch.test.ts OK');
   if (rows[0].receiver !== '홍길동' || rows[0].product !== '전복죽 / 3개입' || rows[0].qty !== 2 || rows[0].courier !== 'CJ대한통운') throw new Error('shipmentsFromSheet cols: ' + JSON.stringify(rows[0]));
   if (!shipmentsFromSheet([['이름', '송장번호']]).error) throw new Error('KEY 열 없을 때 오류가 나야 함');
 }
+
+{
+  const { trackingWrites } = await import('./trackingMatch.ts');
+  const look = (k: string) => ({ A: { courier: '로젠', tracking: '111' }, B: { courier: '한진', tracking: '222' } } as any)[k];
+  // 택배사·운송장 열 없음 → 맨 뒤에 붙임
+  const w = trackingWrites([['상품발주번호', '이름'], ['A', '김'], ['X', '이'], ['B, C', '박']], '상품발주번호', look);
+  assert.equal(w.filled, 2);
+  assert.deepEqual(w.writes, [
+    { c: 2, r: 0, v: '택배사' }, { c: 3, r: 0, v: '운송장번호' },
+    { c: 2, r: 1, v: '로젠' }, { c: 3, r: 1, v: '111' }, { c: 2, r: 3, v: '한진' }, { c: 3, r: 3, v: '222' },
+  ]);
+  // 열이 이미 있으면 그 자리에
+  const w2 = trackingWrites([['운송장번호', '택배사', '상품주문번호'], ['', '', 'B']], '상품주문번호', look);
+  assert.deepEqual(w2.writes, [{ c: 1, r: 1, v: '한진' }, { c: 0, r: 1, v: '222' }]);
+  assert.ok(trackingWrites([['이름']], '없는열', look).error);
+  console.log('trackingWrites OK');
+}

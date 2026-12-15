@@ -104,3 +104,28 @@ export const shipmentsFromSheet = (aoa: unknown[][]) => {
   });
   return { rows };
 };
+
+/**
+ * 원본 주문서에 송장을 채울 칸 목록. 택배사·운송장 열이 없으면 맨 뒤에 붙인다.
+ * KEY 칸에 여러 KEY 가 있으면 처음 찾은 송장을 쓴다. 찾지 못한 줄은 그대로 둔다.
+ */
+export const trackingWrites = (aoa: unknown[][], keyHeader: string, lookup: (key: string) => { courier: string; tracking: string } | undefined) => {
+  const head = (aoa[0] ?? []).map(h => String(h ?? ''));
+  let keyCol = findOriginalKeyCol(head);
+  if (keyCol < 0) keyCol = head.findIndex(h => norm(h) === norm(keyHeader));
+  if (keyCol < 0) return { writes: [], filled: 0, error: `KEY 열(${keyHeader})을 찾지 못했습니다.` };
+  const width = Math.max(head.length, ...aoa.map(r => r?.length ?? 0));
+  const writes: { c: number; r: number; v: string }[] = [];
+  let cCol = head.findIndex(h => h.includes('택배사'));
+  let tCol = head.findIndex(h => h.includes('운송장') || h.includes('송장번호'));
+  if (cCol < 0) { cCol = width; writes.push({ c: cCol, r: 0, v: '택배사' }); }
+  if (tCol < 0) { tCol = Math.max(width, cCol + 1); writes.push({ c: tCol, r: 0, v: '운송장번호' }); }
+  let filled = 0;
+  aoa.slice(1).forEach((row, i) => {
+    const hit = splitKeys(row?.[keyCol]).map(lookup).find(x => x?.tracking);
+    if (!hit) return;
+    writes.push({ c: cCol, r: i + 1, v: hit.courier }, { c: tCol, r: i + 1, v: hit.tracking });
+    filled++;
+  });
+  return { writes, filled };
+};

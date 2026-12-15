@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { UploadCloud, FileSpreadsheet, ArrowRight, Download, AlertCircle, CheckCircle2, User, Users, Tag, Loader2, Lock, Youtube, X, ExternalLink, Search, ListFilter, TestTube, DollarSign, Calendar, FolderInput, HardDrive, FolderTree, ChevronRight, Check, FolderOpen } from 'lucide-react';
 import { Button } from '../components/Button';
-import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, registerShipments, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport, fetchSupplierHistory } from '../services/dbService';
+import { fetchProducts, fetchTemplates, fetchAppSettings, AppSettings, saveSalesRecords, deleteOldestSalesRecords, registerShipments, saveOrderFile, SalesSaveResult, fetchSuppliers, updateTemplate, getSchemaSupport, fetchSupplierHistory } from '../services/dbService';
 import { InvoiceRow, MatchedOrder, Product, ColumnMapping, SalesRecord, Supplier, InvoiceTemplate } from '../types';
 import { resolveHeaders, needsReview, toLookup, KIND_LABEL, HeaderResolution, normalizeHeader, normalizeAddress, normalizePhone } from '../services/headerMatch';
 import { calcProductProfit, AmountBreakdown, emptyBreakdown } from '../services/calc';
@@ -132,6 +132,7 @@ export const InvoiceConverter: React.FC = () => {
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fileName, setFileName] = useState('');
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sheetInfo, setSheetInfo] = useState({ name: '', count: 1 });
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<InvoiceRow[]>([]);
@@ -209,6 +210,7 @@ export const InvoiceConverter: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     setFileName(file.name);
+    setSourceFile(file);
     const reader = new FileReader();
     reader.onload = (evt) => {
       const bstr = evt.target?.result;
@@ -826,6 +828,11 @@ export const InvoiceConverter: React.FC = () => {
       product: getResolvedProductName(o).name, qty: o.quantity || null,
     })).filter(r => r.order_key);
     try { await registerShipments(rows); } catch (e: any) { alert('보낸 택배 등록 실패 (발주서 파일은 그대로 만들어졌습니다): ' + e.message); }
+    // 원본 주문서를 보관해 두면 배송 조회에서 송장을 채워 키토·다온 양식 그대로 다시 내려받을 수 있다
+    const keys = matchedData.map(o => cell(o, mapping.orderId)).filter(Boolean);
+    if (sourceFile && keys.length) {
+      try { await saveOrderFile(sourceFile, sourceFile.name, mapping.orderId, keys); } catch (e: any) { alert('원본 주문서 보관 실패 (발주서 파일은 그대로 만들어졌습니다): ' + e.message); }
+    }
   };
 
   const saveCrmDataOnly = async (records: any[]) => {

@@ -8,14 +8,14 @@ import {
   findOriginalKeyCol, pickCourierKeyCol, findHeaderCol, buildTrackingMap, duplicateKeys, keyText, splitKeys, shipmentCols, shipmentOf,
 } from '../services/trackingMatch';
 import { cellRef } from '../services/xlsxPaint';
-import { saveShipments, ShipmentRow } from '../services/dbService';
+import { saveOrderFile, saveShipments, ShipmentRow } from '../services/dbService';
 
 /**
  * 택배사, 송장번호 입력하기 (관리자 전용)
  * 원본 주문서 1개 + 업체가 운송장번호를 채운 발주서 여러 개 → 원본 주문서에 택배사·운송장번호를 채운다.
  * KEY: 키토 = 상품발주번호, 다온 = 상품주문번호. 원본 파일의 다른 시트·시트 이름·칸 모양은 그대로 둔다.
  */
-type Original = { name: string; wb: XLSX.WorkBook; aoa: unknown[][] };
+type Original = { name: string; wb: XLSX.WorkBook; aoa: unknown[][]; file: File };
 type Courier = { name: string; rows: unknown[][] };
 type Cols = { keyCol: number; courierCol: number; trackingCol: number };
 type Result = {
@@ -81,7 +81,7 @@ export const InvoiceMatcher: React.FC = () => {
     try {
       const wb = await readBook(file);
       const aoa = XLSX.utils.sheet_to_json(firstSheet(wb), { header: 1, raw: true, defval: '' }) as unknown[][];
-      setOriginal({ name: file.name, wb, aoa });
+      setOriginal({ name: file.name, wb, aoa, file });
       setOrigKeyCol(findOriginalKeyCol(aoa[0] ?? []));
       setResult(null);
     } catch (err: any) { alert('원본 주문서를 읽지 못했습니다: ' + err.message); }
@@ -145,7 +145,9 @@ export const InvoiceMatcher: React.FC = () => {
     const res: Result = { total: keySet.size, filled, kept, missing, notInOriginal, conflicts, emptyTracking, bytesName: original.name, wb: original.wb };
     setResult({ ...res, saved: `보낸 택배 ${shipments.length}건 저장 중…` });
     // 거래명세서 검수의 박스 수·배송 조회에 쓴다. 저장이 실패해도 파일 내려받기는 그대로 된다
+    // 원본 주문서도 보관한다 (배송 조회에서 송장을 고쳐 양식 그대로 다시 내려받기)
     saveShipments(shipments)
+      .then(() => saveOrderFile(original.file, original.name, headers[origKeyCol], [...keySet]))
       .then(() => setResult(r => (r?.wb === res.wb ? { ...r, saved: `보낸 택배 ${shipments.length}건을 저장했습니다.` } : r)))
       .catch((e: any) => setResult(r => (r?.wb === res.wb ? { ...r, saved: `보낸 택배 저장 실패: ${e.message}` } : r)));
   };
