@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { checkSupplier, parseParts, partsText, type Statement } from './statementCheck.ts';
+import { checkSupplier, parseParts, partsText, countBoxes, type Statement } from './statementCheck.ts';
 
 assert.deepEqual(parseParts('들깨장어탕 500g*2, 장어곰탕 500g'), [{ item: '들깨장어탕 500g', count: 2 }, { item: '장어곰탕 500g', count: 1 }]);
 assert.equal(partsText([{ item: 'A', count: 2 }, { item: 'B', count: 1 }]), 'A*2, B');
@@ -49,3 +49,12 @@ assert.deepEqual(one.items[0].ourUnits, [3700]);
 assert.equal(one.products[0].shipUnit, 4700);
 
 console.log('statementCheck ok');
+
+// 박스 수: 같은 송장번호 = 합포장 1박스, 송장 없는 주문은 1박스로 추정, KEY 없는 옛 기록은 명세서 박스 수
+{
+  const t = new Map([['A', '111'], ['B', '111'], ['C', '222']]);
+  assert.deepEqual(countBoxes(['A', 'B', 'C'], t, 9), { boxes: 2, orders: 3, how: '송장번호 기준' });
+  assert.equal(countBoxes(['A', 'B', 'C', 'D'], t, 9).boxes, 3);
+  assert.equal(countBoxes(['A', null], t, 9).boxes, 9);
+  assert.equal(countBoxes([], t, 0).orders, null);
+}

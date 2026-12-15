@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { Product, SalesRecord } from '../types';
-import { fetchProducts, readStatement, saveVendorParts } from '../services/dbService';
+import { fetchProducts, fetchTrackingByKey, readStatement, saveVendorParts } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import { roundLabel, supplierOf } from '../services/report';
 import { statementFileBody, STATEMENT_ACCEPT, usePastedImages } from '../services/statementFile';
-import { checkSupplier, norm, OrderedProduct, Part, parseParts, partsText, Statement } from '../services/statementCheck';
+import { checkSupplier, countBoxes, norm, OrderedProduct, Part, parseParts, partsText, Statement } from '../services/statementCheck';
 
 /**
  * 거래명세서 검수 (판매·수익 보고 탭). 업체가 보낸 명세서(엑셀·이미지·PDF)를 AI로 읽어
@@ -32,7 +32,9 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
   const [round, setRound] = useState('');
   const [docs, setDocs] = useState<Doc[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [trackingOf, setTrackingOf] = useState(new Map<string, string>());
 
+  useEffect(() => { fetchTrackingByKey().then(setTrackingOf).catch(e => alert('보낸 택배 불러오기 실패: ' + e.message)); }, []);
   useEffect(() => { fetchProducts().then(ps => setProducts(new Map(ps.map(p => [p.id, p])))).catch(e => alert('제품 불러오기 실패: ' + e.message)); }, []);
 
   const scoped = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
@@ -43,7 +45,12 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
   }, [scoped]);
   useEffect(() => { if (!rounds.includes(round)) setRound(rounds[0] ?? ''); }, [rounds]);
 
-  /** 회차의 공급처 → 제품별 발주 수량·구매비용·택배비 */
+  /** 회차의 공급처 → 제품별 발주 수량·구매비용·택배비, 그리고 주문 KEY (박스 수 세기) */
+  const orderKeys = useMemo(() => {
+    const out = new Map<string, (string | undefined)[]>();
+    scoped.filter(r => `${r.project}|${roundLabel(r)}` === round).forEach(r => out.set(supplierOf(r), [...(out.get(supplierOf(r)) ?? []), r.order_id]));
+    return out;
+  }, [scoped, round]);
   const ordered = useMemo(() => {
     const out = new Map<string, Map<string, OrderedProduct>>();
     scoped.filter(r => `${r.project}|${roundLabel(r)}` === round).forEach(r => {
@@ -144,18 +151,22 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
         const r = checkSupplier(ps, p => parts.get(p.id)!.parts, sts);
         const totalDiff = r.printedTotal ?? r.stLinesTotal;
 
-        // 택배비: 박스당 단가로 비교하고, 단가표 택배비 0원 제품은 따로 알린다 (합계만 비교하면 0원 때문에 '더 쌈'으로 잘못 보인다)
-        const shipUnits = [...new Set(r.products.map(p => Math.round(p.shipUnit)))].sort((a, b) => b - a);
+        // 택배비: 우리 박스 수(합포장은 같은 송장번호) × 단가표 택배비(이 업체 제품 중 가장 큰 값)로 명세서와 비교한다.
+        // 정산 기록의 택배비는 제품 줄마다 더한 값이라 합포장·택배비 0원 제품 때문에 틀어진다.
         const stShipUnit = r.shipping.stQty ? r.shipping.stTotal / r.shipping.stQty : null;
-        const zero = r.shipping.stTotal > 0 ? r.products.filter(p => Math.round(p.shipUnit) === 0) : [];
+        const boxPrice = Math.max(0, ...r.products.map(p => products.get(p.id)?.shippingCost || 0)) || null;
+        const box = countBoxes(orderKeys.get(s) ?? [], trackingOf, r.shipping.stQty);
+        const ourShip = boxPrice == null ? null : box.boxes * boxPrice;
         const shipV: V[] = [
-          ...(stShipUnit == null ? (r.shipping.ours > 0 ? [{ t: '명세서에 택배비 없음', k: 'check' as Tone }] : [])
-            : shipUnits.filter(u => u > 0 && Math.abs(u - stShipUnit) > 1).map(u => ({
-              t: `${u > stShipUnit ? '단가표가 더 비쌈' : '명세서가 더 비쌈'} (박스당 단가표 ${won(u)} / 명세서 ${won(stShipUnit)}, ${r.shipping.stQty}박스면 ${won(u * r.shipping.stQty)} / ${won(r.shipping.stTotal)})`,
-              k: price(u, stShipUnit),
-            }))),
-          ...(zero.length ? [{ t: `단가표 택배비 0원: ${zero.map(p => p.name).join(', ')}`, k: 'loss' as Tone }] : []),
+          ...(stShipUnit == null ? ((ourShip ?? 0) > 0 ? [{ t: '명세서에 택배비 없음', k: 'check' as Tone }] : [])
+            : ourShip == null ? [{ t: '단가표에 이 업체 제품 택배비가 없음 (단가표에서 넣어 주세요)', k: 'check' as Tone }]
+            : Math.abs(ourShip - r.shipping.stTotal) > 2 ? [{
+              t: `${ourShip > r.shipping.stTotal ? '단가표가 더 비쌈' : '명세서가 더 비쌈'} (우리 ${box.boxes}박스 × ${won(boxPrice)} = ${won(ourShip)} / 명세서 ${r.shipping.stQty}박스 ${won(r.shipping.stTotal)})`,
+              k: price(ourShip, r.shipping.stTotal),
+            }] : []),
+          ...(box.orders != null && r.shipping.stQty && box.boxes !== r.shipping.stQty ? [{ t: `박스 수 다름 (우리 ${box.boxes} / 명세서 ${r.shipping.stQty})`, k: 'check' as Tone }] : []),
         ];
+        const ours = r.ours - r.shipping.ours + (ourShip ?? r.shipping.ours);
         const problems = r.problems + shipV.length;
         return (
           <div key={s} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
@@ -163,9 +174,9 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
               <h3 className="text-lg font-bold">{s}</h3>
               <span className={`text-sm font-bold ${problems ? 'text-red-600' : 'text-green-700'}`}>{problems ? `확인할 곳 ${problems}곳` : '문제 없음'}</span>
               <span className="text-base">명세서 청구 <b className="text-xl text-slate-900">{won(totalDiff)}</b>원</span>
-              <span className="text-sm">우리 기록(구매+택배) <b>{won(r.ours)}</b>원</span>
-              <span className={`text-sm font-bold ${Math.abs(totalDiff - r.ours) > 2 ? TEXT[price(r.ours, totalDiff)] : 'text-slate-500 font-normal'}`}>
-                차이 {won(totalDiff - r.ours)}원{totalDiff > r.ours + 2 ? ' (명세서가 더 비쌈)' : totalDiff < r.ours - 2 ? ' (명세서가 더 쌈)' : ''}</span>
+              <span className="text-sm">우리 (구매 + 택배 박스×단가) <b>{won(ours)}</b>원</span>
+              <span className={`text-sm font-bold ${Math.abs(totalDiff - ours) > 2 ? TEXT[price(ours, totalDiff)] : 'text-slate-500 font-normal'}`}>
+                차이 {won(totalDiff - ours)}원{totalDiff > ours + 2 ? ' (명세서가 더 비쌈)' : totalDiff < ours - 2 ? ' (명세서가 더 쌈)' : ''}</span>
               {r.printedTotal != null && Math.abs(r.printedTotal - r.stLinesTotal) > 2 &&
                 <span className="text-sm text-red-600 font-bold">명세서 합계({won(r.printedTotal)})가 줄 합계({won(r.stLinesTotal)})와 다름</span>}
             </div>
@@ -198,12 +209,15 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
                   );
                 })}
                 <tr className="text-slate-600">
-                  <td className={td}>택배비</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num} />
-                  <td className={`${num} ${shipV.length ? CELL[worst(shipV)] : ''}`}>{shipUnits.map(won).join(' · ')}</td>
+                  <td className={td}>택배비 (박스)</td><td className={num}>{r.shipping.stQty || '-'}</td><td className={num}>{box.boxes}</td>
+                  <td className={`${num} ${shipV.length ? CELL[worst(shipV)] : ''}`}>{won(boxPrice)}</td>
                   <td className={`${num} ${shipV.length ? CELL[worst(shipV)] : ''}`}>{won(stShipUnit)}</td>
                   <td className={`${num} font-bold text-sm text-slate-900`}>{won(r.shipping.stTotal)}</td>
                   <td className={`${tdWrap} font-bold min-w-[220px]`}><Verdict v={shipV} />
-                    <span className="font-normal text-slate-500"> (합계: 기록 {won(r.shipping.ours)} / 명세서 {won(r.shipping.stTotal)})</span></td>
+                    <span className="font-normal text-slate-500"> (합계: 우리 {won(ourShip)} / 명세서 {won(r.shipping.stTotal)})</span>
+                    <div className="font-normal text-slate-500">
+                      {box.orders != null ? `주문 ${box.orders}건 → ${box.boxes}박스${box.orders > box.boxes ? ` (합포장으로 ${box.orders - box.boxes}박스 줄어듦)` : ''} · ` : ''}{box.how}
+                    </div></td>
                 </tr>
               </tbody>
             </table></div>

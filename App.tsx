@@ -12,6 +12,7 @@ import { SalesReport } from './pages/SalesReport';
 import { Auth } from './pages/Auth';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { InvoiceMatcher } from './pages/InvoiceMatcher';
+import { Shipments } from './pages/Shipments';
 import { BlogList } from './pages/BlogList';
 import { BlogPostPage } from './pages/BlogPost';
 import { UserGuideList } from './pages/UserGuideList';
@@ -164,6 +165,7 @@ const App: React.FC = () => {
                     <Route path="/crm" element={<AdminOnly><SalesCRM /></AdminOnly>} />
                     <Route path="/prices" element={<AdminOnly><PriceTable /></AdminOnly>} />
                     <Route path="/report" element={<AdminOnly><SalesReport /></AdminOnly>} />
+                    <Route path="/shipments" element={<AdminOnly><Shipments /></AdminOnly>} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/admin/match" element={<InvoiceMatcher />} />
                     <Route path="/blog" element={<BlogList />} />

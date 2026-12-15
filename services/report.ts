@@ -129,6 +129,13 @@ export const byRound = (records: SalesRecord[]): RoundTotal[] => {
   return [...map.values()].sort((a, b) => a.project.localeCompare(b.project) || a.firstDate.localeCompare(b.firstDate) || a.round.localeCompare(b.round, undefined, { numeric: true }));
 };
 
+/** 회차별 백마진 합계 (갯수 × 입력 때의 1개당 금액). 키는 byRound 와 같은 `프로젝트|회차` */
+export const backMarginByRound = (rows: { project: string; round_label: string; qty: number; unit_amount: number }[]) => {
+  const map = new Map<string, number>();
+  for (const r of rows) map.set(`${r.project}|${r.round_label}`, (map.get(`${r.project}|${r.round_label}`) ?? 0) + r.qty * r.unit_amount);
+  return map;
+};
+
 export interface ProductTotal { project: string; sku: string; name: string; supplier: string; qty: number; sales: number; profit: number; missing: number }
 
 /** 정산 공급처 (공급처 이력 기준), 없으면 발주처 */

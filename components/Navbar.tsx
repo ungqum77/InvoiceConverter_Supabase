@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle, Table2, BarChart3 } from 'lucide-react';
+import { Package, Settings, FileText, Home, LogOut, User as UserIcon, LogIn, ShieldAlert, Menu, X, LayoutDashboard, ChevronRight, TrendingUp, BookOpen, HelpCircle, Table2, BarChart3, Truck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './Button';
 
@@ -84,6 +84,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/report" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/report')} border`}>
                   <BarChart3 size={15} /> 판매·수익 보고
+                </Link>
+                <Link to="/shipments" className={`px-2.5 py-1.5 rounded-lg text-[13px] whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive('/shipments')} border`}>
+                  <Truck size={15} /> 배송 조회
                 </Link>
               </>
             )}
@@ -178,6 +181,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/report" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
                   <BarChart3 size={20} className="text-slate-400"/> 판매·수익 보고
+                </Link>
+                <Link to="/shipments" onClick={closeMobileMenu} className="flex items-center gap-3 p-4 rounded-xl text-slate-700 hover:bg-slate-50 font-bold transition-colors">
+                  <Truck size={20} className="text-slate-400"/> 배송 조회
                 </Link>
               </>
             )}

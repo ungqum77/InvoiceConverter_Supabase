@@ -32,6 +32,7 @@ const mapProductFromDB = (data: any): Product => ({
   note: data.note ?? undefined,
   coopGroup: data.coop_group ?? undefined,
   ramenPacks: data.ramen_packs == null ? undefined : Number(data.ramen_packs),
+  backMargin: data.back_margin == null ? undefined : Number(data.back_margin),
   vendorParts: Array.isArray(data.vendor_parts) ? data.vendor_parts : undefined,
 });
 
@@ -489,6 +490,7 @@ export const fetchProducts = async (): Promise<Product[]> => {
 const META_COLUMNS: [keyof Product, string][] = [
   ['spec', 'spec'], ['category', 'category'], ['counterpartSku', 'counterpart_sku'],
   ['note', 'note'], ['coopGroup', 'coop_group'], ['ramenPacks', 'ramen_packs'],
+  ['backMargin', 'back_margin'],
 ];
 const metaPayload = (p: Partial<Product>) => {
   const out: any = {};
@@ -991,5 +993,75 @@ export const updateUserGuide = async (id: string, updates: Partial<UserGuide>) =
 export const deleteUserGuide = async (id: string) => {
     if (!supabase) throw new Error("Supabase not connected");
     const { error } = await supabase.from('user_guides').delete().eq('id', id);
+    if (error) throw error;
+};
+
+/* ── 백마진 (migration-back-margin.sql): 회차·제품마다 돌려준 갯수 ───────────── */
+export interface BackMarginRow { id?: string; project: string; round_label: string; sku: string; qty: number; unit_amount: number }
+export const fetchBackMargins = async (): Promise<BackMarginRow[]> => {
+    const { data, error } = await supabase.from('back_margins').select('*');
+    if (error) throw error;
+    return (data || []).map((r: any) => ({ ...r, qty: Number(r.qty), unit_amount: Number(r.unit_amount) }));
+};
+/** 갯수가 0 이면 지운다 */
+export const saveBackMargin = async (row: BackMarginRow) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('인증이 만료되었습니다.');
+    const key = { user_id: user.id, project: row.project, round_label: row.round_label, sku: row.sku };
+    const { error } = row.qty > 0
+        ? await supabase.from('back_margins').upsert({ ...key, qty: row.qty, unit_amount: row.unit_amount }, { onConflict: 'user_id,project,round_label,sku' })
+        : await supabase.from('back_margins').delete().match(key);
+    if (error) throw error;
+};
+
+/* ── 보낸 택배 (migration-shipments.sql) ───────────── */
+export interface ShipmentRow { order_key: string; courier: string; tracking_no: string; receiver: string; address: string; product: string; qty: number | null }
+/** 같은 주문 KEY 는 새 송장으로 덮어쓴다 */
+export const saveShipments = async (rows: ShipmentRow[]) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('인증이 만료되었습니다.');
+    for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supabase.from('shipments')
+            .upsert(rows.slice(i, i + 500).map(r => ({ ...r, user_id: user.id })), { onConflict: 'user_id,order_key' });
+        if (error) throw error;
+    }
+};
+/** 주문 KEY → 송장번호 (박스 수 세기용) */
+export const fetchTrackingByKey = async (): Promise<Map<string, string>> => {
+    const out = new Map<string, string>();
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from('shipments').select('order_key,tracking_no').order('id').range(from, from + PAGE - 1);
+        if (error) throw error;
+        (data || []).forEach((r: any) => out.set(r.order_key, r.tracking_no));
+        if (!data || data.length < PAGE) break;
+    }
+    return out;
+};
+export interface ParcelEvent { time: string; location: string; status: string; description: string }
+export interface ShipmentFull extends ShipmentRow { id: string; status: string | null; status_detail: ParcelEvent[] | null; checked_at: string | null; created_at: string }
+export const fetchShipments = async (): Promise<ShipmentFull[]> => {
+    const out: ShipmentFull[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from('shipments').select('*').order('created_at', { ascending: false }).order('id').range(from, from + PAGE - 1);
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < PAGE) break;
+    }
+    return out;
+};
+/** 서버 함수로 배송 상태 조회 (한 번에 20건까지) */
+export const trackParcels = async (items: { carrier: string; tracking: string }[]): Promise<{ tracking: string; status: string; events: ParcelEvent[]; error?: string }[]> => {
+    const { data, error } = await supabase.functions.invoke('track-parcel', { body: { items } });
+    if (error) {
+        const detail = await (error as any).context?.json?.().catch(() => null);
+        throw new Error(detail?.error || error.message);
+    }
+    return data.results;
+};
+/** 같은 송장번호(합포장) 주문 모두에 상태를 적는다 */
+export const saveParcelStatus = async (tracking: string, status: string, events: ParcelEvent[]) => {
+    const { error } = await supabase.from('shipments').update({ status, status_detail: events, checked_at: new Date().toISOString() }).eq('tracking_no', tracking);
     if (error) throw error;
 };

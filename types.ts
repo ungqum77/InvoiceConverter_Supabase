@@ -75,6 +75,7 @@ export interface Product {
   note?: string;           // 확인 필요·비고
   coopGroup?: string;      // 축협 보고서 품목군
   ramenPacks?: number;     // 봉지라면 봉 수 (40봉 = 1박스)
+  backMargin?: number;     // 백마진 1개당 금액, 원천세 3.3% 포함 전액 (migration-back-margin.sql)
   /** 거래명세서 검수: 이 제품 1개 = 업체 품목 × 개수 (supabase/migration-statement-check.sql) */
   vendorParts?: { item: string; count: number }[];
 }

@@ -125,3 +125,17 @@ export const checkSupplier = (products: OrderedProduct[], partsOf: (p: OrderedPr
     stLinesTotal, printedTotal: printed, ours, problems,
   };
 };
+
+/**
+ * 우리 박스 수. 송장번호가 있으면 서로 다른 송장번호 수 (합포장은 같은 송장번호),
+ * 송장번호가 없는 주문은 주문 줄 하나를 한 박스로 추정한다. 주문 KEY 가 없는 옛 기록이 섞이면 명세서 박스 수를 쓴다.
+ */
+export const countBoxes = (orderKeys: (string | null | undefined)[], trackingOf: Map<string, string>, stBoxes: number) => {
+  const keys = orderKeys.filter((k): k is string => !!k);
+  if (!keys.length || keys.length < orderKeys.length) return { boxes: stBoxes, orders: null as number | null, how: '명세서 박스 수 (우리 주문 KEY 없음)' };
+  const tracked = new Set<string>();
+  let untracked = 0;
+  for (const k of new Set(keys)) { const t = trackingOf.get(k); if (t) tracked.add(t); else untracked++; }
+  const how = !untracked ? '송장번호 기준' : tracked.size ? `송장번호 기준 + 송장 없는 주문 ${untracked}건은 1박스로 추정` : '주문 1건 = 1박스로 추정 (송장번호 없음)';
+  return { boxes: tracked.size + untracked, orders: new Set(keys).size, how };
+};

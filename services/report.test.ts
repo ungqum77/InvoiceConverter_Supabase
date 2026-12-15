@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { settleLine } from './settlement.ts';
 import {
   detailRows, supplierSubtotals, checkRows, byRound, byProduct, bySupplier,
-  coopRows, coopGroupTotals, coopMonthly, coopSheetRows, COOP_SUPPLIER, NO_GROUP, coopGroupOf, isCoopAppliance,
+  coopRows, coopGroupTotals, coopMonthly, coopSheetRows, COOP_SUPPLIER, NO_GROUP, coopGroupOf, isCoopAppliance, backMarginByRound,
 } from './report.ts';
 
 // ── 정산요약: 같은 SKU 는 합치고, 업체공급가 없는 줄은 수익을 비운다
@@ -71,5 +71,14 @@ assert.equal(coopGroupOf({ category: '식품' }), NO_GROUP);
 assert.equal(coopGroupOf({ coopGroup: '가전제품', category: '생활용품' }), '가전제품');
 assert.equal(isCoopAppliance({ supplierName: COOP_SUPPLIER, category: '가전제품' }), true);
 assert.equal(isCoopAppliance({ supplierName: '미성상회', category: '가전제품' }), false);
+
+// 백마진: 회차별로 갯수 × 1개당 금액을 더한다
+const bm = backMarginByRound([
+  { project: 'KITO', round_label: '17회 12차', qty: 3, unit_amount: 2000 },
+  { project: 'KITO', round_label: '17회 12차', qty: 1, unit_amount: 5000 },
+  { project: 'DAON', round_label: '17회 12차', qty: 2, unit_amount: 2000 },
+]);
+assert.equal(bm.get('KITO|17회 12차'), 11000);
+assert.equal(bm.get('DAON|17회 12차'), 4000);
 
 console.log('report.test.ts 통과');

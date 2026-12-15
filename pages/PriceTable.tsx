@@ -188,12 +188,12 @@ export const PriceTable: React.FC = () => {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 text-slate-500 sticky top-0">
             <tr>
-              {['프로젝트', 'SKU', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가', '업체공급가', '택배비', '개당 수익', '수익률', '상대 SKU', '비고', '축협 품목군', '라면 봉수', '확인', ''].map(h =>
+              {['프로젝트', 'SKU', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가', '업체공급가', '택배비', '개당 수익', '수익률', '상대 SKU', '비고', '축협 품목군', '라면 봉수', '백마진(1개당)', '확인', ''].map(h =>
                 <th key={h} className="px-2 py-2 text-left font-bold whitespace-nowrap">{h}</th>)}
             </tr>
           </thead>
           <tbody>
-            {loading && <tr><td colSpan={18} className="p-8 text-center text-slate-400">불러오는 중…</td></tr>}
+            {loading && <tr><td colSpan={19} className="p-8 text-center text-slate-400">불러오는 중…</td></tr>}
             {!loading && rows.map(p => {
               const issues = priceIssues(p);
               const profit = unitProfit(p);
@@ -251,6 +251,10 @@ export const PriceTable: React.FC = () => {
                           saveField(p, { ramenPacks: (Math.round(Number(t)) || '') as any });
                         }} />
                     </td>
+                    <td className={`${cell} w-20`}>
+                      <input className={`${input} text-right`} defaultValue={p.backMargin || ''} inputMode="numeric" disabled={!metaReady} title="산 사람에게 돌려주는 1개당 금액 (3.3% 원천세 포함 전액)"
+                        onBlur={e => saveField(p, { backMargin: (Math.round(Number(e.target.value.replace(/[,\s]/g, ''))) || '') as any })} />
+                    </td>
                     <td className={`${cell} text-amber-700 whitespace-nowrap`}>{issues.join(', ')}</td>
                     <td className={cell}>
                       <button disabled={!metaReady} onClick={() => setOpenHistory(openHistory === p.sku ? null : p.sku)}
@@ -260,7 +264,7 @@ export const PriceTable: React.FC = () => {
                     </td>
                   </tr>
                   {openHistory === p.sku && (
-                    <tr><td colSpan={18} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
+                    <tr><td colSpan={19} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
                       <HistoryEditor sku={p.sku} entries={skuHistory} suppliers={suppliers}
                         onSaved={h => setHistory(list => [...list.filter(x => !(x.sku === h.sku && x.effectiveFrom === h.effectiveFrom)), h])}
                         onDeleted={id => setHistory(list => list.filter(x => x.id !== id))} />

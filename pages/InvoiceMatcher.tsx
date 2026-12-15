@@ -8,6 +8,7 @@ import {
   findOriginalKeyCol, pickCourierKeyCol, findHeaderCol, buildTrackingMap, duplicateKeys, keyText, splitKeys,
 } from '../services/trackingMatch';
 import { cellRef } from '../services/xlsxPaint';
+import { saveShipments, ShipmentRow } from '../services/dbService';
 
 /**
  * 송장번호 되돌려 넣기 (관리자 전용)
@@ -24,6 +25,7 @@ type Result = {
   conflicts: { key: string; values: string[] }[];
   emptyTracking: { file: string; key: string }[];
   bytesName: string; wb: XLSX.WorkBook;
+  saved?: string;   // 보낸 택배 저장 결과
 };
 
 const readBook = (file: File) => file.arrayBuffer().then(buf => XLSX.read(buf, { type: 'array' }));
@@ -118,12 +120,23 @@ export const InvoiceMatcher: React.FC = () => {
     if (tCol < 0) { tCol = range.e.c + 1; set(tCol, 0, '운송장번호'); }
 
     const recvCol = headers.findIndex(h => /수령인|수령자|수취인|받는/.test(h));
+    const addrCol = headers.findIndex(h => /주소|배송지/.test(h) && !/우편|메일/.test(h));
+    const prodCol = headers.findIndex(h => /상품명|제품명/.test(h));
+    const optCol = headers.findIndex(h => /옵션/.test(h));
+    const qtyCol = headers.findIndex(h => /수량/.test(h));
+    const cell = (row: unknown[], c: number) => (c >= 0 ? String(row?.[c] ?? '').trim() : '');
+    const shipments: ShipmentRow[] = [];
     let filled = 0, kept = 0;
     const missing: Result['missing'] = [];
     original.aoa.slice(1).forEach((row, i) => {
       const key = keyText(row?.[origKeyCol]);
       if (!key) return;
       const hit = map.get(key);
+      const tracking = hit?.tracking ?? keyText(row?.[tCol]);
+      if (tracking) shipments.push({
+        order_key: key, tracking_no: tracking, courier: hit?.courier || cell(row, cCol), receiver: cell(row, recvCol), address: cell(row, addrCol),
+        product: [cell(row, prodCol), cell(row, optCol)].filter(Boolean).join(' / '), qty: Math.round(Number(cell(row, qtyCol))) || null,
+      });
       if (!hit) {
         if (keyText(row?.[tCol])) kept++;   // 원래 송장번호가 있던 줄은 그대로 둔다
         else missing.push({ key, receiver: recvCol >= 0 ? String(row?.[recvCol] ?? '') : '' });
@@ -136,7 +149,12 @@ export const InvoiceMatcher: React.FC = () => {
     ws['!ref'] = XLSX.utils.encode_range(range);
 
     const notInOriginal = [...map.entries()].filter(([k]) => !keySet.has(k)).map(([key, v]) => ({ key, file: v.file }));
-    setResult({ total: keySet.size, filled, kept, missing, notInOriginal, conflicts, emptyTracking, bytesName: original.name, wb: original.wb });
+    const res: Result = { total: keySet.size, filled, kept, missing, notInOriginal, conflicts, emptyTracking, bytesName: original.name, wb: original.wb };
+    setResult({ ...res, saved: `보낸 택배 ${shipments.length}건 저장 중…` });
+    // 거래명세서 검수의 박스 수·배송 조회에 쓴다. 저장이 실패해도 파일 내려받기는 그대로 된다
+    saveShipments(shipments)
+      .then(() => setResult(r => (r?.wb === res.wb ? { ...r, saved: `보낸 택배 ${shipments.length}건을 저장했습니다.` } : r)))
+      .catch((e: any) => setResult(r => (r?.wb === res.wb ? { ...r, saved: `보낸 택배 저장 실패: ${e.message}` } : r)));
   };
 
   const download = () => result && XLSX.writeFile(result.wb, result.bytesName);
@@ -229,6 +247,7 @@ export const InvoiceMatcher: React.FC = () => {
             <Button className="ml-auto" icon={<Download size={16} />} onClick={download}>채운 원본 주문서 내려받기</Button>
           </div>
           <p className="text-xs text-slate-500">내려받는 파일은 원본과 이름·시트가 같고, 택배사·운송장번호 칸만 채워져 있습니다.</p>
+          {result.saved && <p className={`text-xs ${result.saved.includes('실패') ? 'text-red-600 font-bold' : 'text-slate-500'}`}>{result.saved} (거래명세서 검수의 택배 박스 수에 씁니다)</p>}
 
           {result.conflicts.length > 0 && (
             <Notice title={`같은 KEY 에 다른 운송장번호 ${result.conflicts.length}건 — 첫 번호를 넣었습니다. 확인해 주세요`}>

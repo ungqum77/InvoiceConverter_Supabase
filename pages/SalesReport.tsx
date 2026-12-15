@@ -7,10 +7,10 @@ import { HometaxPanel } from './HometaxPanel';
 import { StatementCheckPanel } from './StatementCheckPanel';
 import { ActualProfitPanel } from './ActualProfitPanel';
 import { SalesRecord } from '../types';
-import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords } from '../services/dbService';
+import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords, fetchBackMargins, saveBackMargin, BackMarginRow } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
 import {
-  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP,
+  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound,
 } from '../services/report';
 import { writeCoopReportXlsx } from '../services/coopReportXlsx';
 
@@ -45,6 +45,45 @@ const SalesBars: React.FC<{ data: { name: string; qty: number; sales: number }[]
   </ResponsiveContainer>
 );
 
+type ProductInfo = { coopGroup?: string; category?: string; ramenPacks?: number; name?: string; vatType?: string; backMargin?: number };
+
+/** 한 회차의 백마진 갯수 입력: 단가표에 백마진(1개당)이 있거나 이미 적은 제품만 */
+const BackMarginEditor: React.FC<{ project: string; round: string; records: SalesRecord[]; info: Map<string, ProductInfo>; saved: BackMarginRow[]; onSaved: (r: BackMarginRow) => void }> =
+  ({ project, round, records, info, saved, onSaved }) => {
+    const items = byProduct(records.filter(r => (r.project || 'UNKNOWN') === project && roundLabel(r) === round))
+      .map(p => {
+        const row = saved.find(b => b.project === project && b.round_label === round && b.sku === p.sku);
+        return { ...p, row, unit: row?.unit_amount ?? info.get(p.sku.trim().toUpperCase())?.backMargin ?? 0 };
+      })
+      .filter(p => p.unit > 0);
+    const save = async (p: typeof items[number], text: string) => {
+      const qty = Math.max(0, Math.round(Number(text.replace(/[,\s]/g, '')) || 0));
+      if (qty === (p.row?.qty ?? 0)) return;
+      const row = { project, round_label: round, sku: p.sku, qty, unit_amount: p.unit };
+      try { await saveBackMargin(row); onSaved(row); } catch (e: any) { alert('백마진 저장 실패: ' + e.message); }
+    };
+    if (!items.length) return <div className="text-slate-500 whitespace-normal">이 회차에는 백마진 제품이 없습니다. 단가표 화면의 "백마진(1개당)" 칸에 금액을 넣은 제품만 나옵니다.</div>;
+    return (
+      <div className="space-y-1">
+        <div className="text-slate-500 whitespace-normal">돌려준 갯수를 적으면 갯수 × 1개당 금액(3.3% 원천세 포함 전액)을 수익에서 뺍니다. 0 이면 지웁니다.</div>
+        <table className="text-xs">
+          <thead className="text-slate-500"><tr>{['SKU', '제품명', '판매 수량', '1개당', '백마진 갯수', '백마진'].map(h => <th key={h} className="px-2 py-1 text-left font-bold">{h}</th>)}</tr></thead>
+          <tbody>
+            {items.map(p => (
+              <tr key={p.sku}>
+                <td className="px-2 py-1 font-mono">{p.sku}</td><td className="px-2 py-1 whitespace-normal break-keep">{p.name}</td>
+                <td className="px-2 py-1 text-right tabular-nums">{won(p.qty)}</td><td className="px-2 py-1 text-right tabular-nums">{won(p.unit)}원</td>
+                <td className="px-2 py-1"><input className="w-20 border rounded px-2 py-0.5 text-right" inputMode="numeric" defaultValue={p.row?.qty || ''}
+                  onBlur={e => save(p, e.target.value)} /></td>
+                <td className="px-2 py-1 text-right tabular-nums">{p.row ? `${won(p.row.qty * p.row.unit_amount)}원` : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
 const saveBook = (sheets: [string, Record<string, unknown>[]][], fileName: string) => {
   const wb = XLSX.utils.book_new();
   sheets.forEach(([name, rows]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name));
@@ -54,7 +93,9 @@ const saveBook = (sheets: [string, Record<string, unknown>[]][], fileName: strin
 export const SalesReport: React.FC = () => {
   const [tab, setTab] = useState<Tab>('sum');
   const [records, setRecords] = useState<SalesRecord[]>([]);
-  const [productInfo, setProductInfo] = useState(new Map<string, { coopGroup?: string; category?: string; ramenPacks?: number; name?: string; vatType?: string }>());
+  const [productInfo, setProductInfo] = useState(new Map<string, ProductInfo>());
+  const [backMargins, setBackMargins] = useState<BackMarginRow[]>([]);
+  const [openBM, setOpenBM] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [project, setProject] = useState<ProjectFilter>('ALL');
   // 축협 보고서 범위: 회차 하나 또는 기간
@@ -69,21 +110,26 @@ export const SalesReport: React.FC = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const [recs, products] = await Promise.all([fetchRoundSalesRecords(), fetchProducts()]);
+      const [recs, products, bms] = await Promise.all([fetchRoundSalesRecords(), fetchProducts(), fetchBackMargins()]);
       setRecords(recs);
-      setProductInfo(new Map(products.map(p => [p.sku.trim().toUpperCase(), { coopGroup: p.coopGroup, category: p.category, ramenPacks: p.ramenPacks, name: p.name, vatType: p.vatType }])));
+      setBackMargins(bms);
+      setProductInfo(new Map(products.map(p => [p.sku.trim().toUpperCase(), { coopGroup: p.coopGroup, category: p.category, ramenPacks: p.ramenPacks, name: p.name, vatType: p.vatType, backMargin: p.backMargin }])));
     } catch (e: any) { alert('불러오기 실패: ' + e.message); } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
 
   const filtered = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
-  const rounds = useMemo(() => byRound(filtered), [filtered]);
+  const bmMap = useMemo(() => backMarginByRound(backMargins), [backMargins]);
+  const rounds = useMemo(() => byRound(filtered).map(r => {
+    const backMargin = bmMap.get(`${r.project}|${r.round}`) ?? 0;
+    return { ...r, backMargin, net: r.profit - backMargin };
+  }), [filtered, bmMap]);
   const products = useMemo(() => byProduct(filtered), [filtered]);
   const total = useMemo(() => rounds.reduce((a, r) => ({
     qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping,
-    other: a.other + r.other, profit: a.profit + r.profit, missing: a.missing + r.missing,
-  }), { qty: 0, sales: 0, purchase: 0, shipping: 0, other: 0, profit: 0, missing: 0 }), [rounds]);
-  const chart = rounds.map(r => ({ name: `${PROJECT_LABEL[r.project as Project] ?? r.project} ${r.round}`, 매출: r.sales, 수익: r.profit }));
+    other: a.other + r.other, profit: a.profit + r.profit, missing: a.missing + r.missing, backMargin: a.backMargin + r.backMargin, net: a.net + r.net,
+  }), { qty: 0, sales: 0, purchase: 0, shipping: 0, other: 0, profit: 0, missing: 0, backMargin: 0, net: 0 }), [rounds]);
+  const chart = rounds.map(r => ({ name: `${PROJECT_LABEL[r.project as Project] ?? r.project} ${r.round}`, 매출: r.sales, 순수익: r.net }));
 
   // ── 축협
   const roundOptions = useMemo(() => [...new Set(filtered.map(r => `${r.project}|${roundLabel(r)}`))], [filtered]);
@@ -129,8 +175,8 @@ export const SalesReport: React.FC = () => {
   const downloadSum = () => saveBook([
     ['회차별', [...rounds.map(r => ({
       '프로젝트': PROJECT_LABEL[r.project as Project] ?? r.project, '회차': r.round, '날짜': r.firstDate, '수량': r.qty, '매출': r.sales,
-      '구매비용': r.purchase, '택배비': r.shipping, '수수료·기타': r.other, '수익': r.profit, '수익률': pct(r.profit, r.sales), '수익 빠진 줄': r.missing || '',
-    })), { '프로젝트': '합계', '수량': total.qty, '매출': total.sales, '구매비용': total.purchase, '택배비': total.shipping, '수수료·기타': total.other, '수익': total.profit, '수익률': pct(total.profit, total.sales), '수익 빠진 줄': total.missing || '' }]],
+      '구매비용': r.purchase, '택배비': r.shipping, '수수료·기타': r.other, '수익': r.profit, '백마진': r.backMargin, '순수익': r.net, '순수익률': pct(r.net, r.sales), '수익 빠진 줄': r.missing || '',
+    })), { '프로젝트': '합계', '수량': total.qty, '매출': total.sales, '구매비용': total.purchase, '택배비': total.shipping, '수수료·기타': total.other, '수익': total.profit, '백마진': total.backMargin, '순수익': total.net, '순수익률': pct(total.net, total.sales), '수익 빠진 줄': total.missing || '' }]],
     ['제품별', products.map(p => ({
       '프로젝트': PROJECT_LABEL[p.project as Project] ?? p.project, 'SKU': p.sku, '제품명': p.name, '누적 수량': p.qty, '매출': p.sales, '수익': p.profit, '수익 빠진 줄': p.missing || '',
     }))],
@@ -178,11 +224,12 @@ export const SalesReport: React.FC = () => {
 
       {!loading && tab === 'sum' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
             {[['판매 수량', `${won(total.qty)}개`], ['매출', `${won(total.sales)}원`], ['구매비용', `${won(total.purchase)}원`],
-              ['택배비', `${won(total.shipping)}원`], ['수익', `${won(total.profit)}원 (${pct(total.profit, total.sales)})`]].map(([k, v]) => (
-              <div key={k} className="bg-white rounded-xl border border-slate-200 p-4">
-                <div className="text-xs text-slate-500">{k}</div><div className="text-lg font-bold text-slate-900 mt-1">{v}</div>
+              ['택배비', `${won(total.shipping)}원`], ['수익', `${won(total.profit)}원 (${pct(total.profit, total.sales)})`],
+              ['백마진', `${won(total.backMargin)}원`], ['순수익', `${won(total.net)}원 (${pct(total.net, total.sales)})`]].map(([k, v]) => (
+              <div key={k} className="bg-white rounded-xl border border-slate-200 p-4 min-w-0">
+                <div className="text-xs text-slate-500">{k}</div><div className={`text-lg font-bold mt-1 break-keep ${k === '순수익' ? 'text-blue-700' : 'text-slate-900'}`}>{v}</div>
               </div>
             ))}
           </div>
@@ -203,7 +250,7 @@ export const SalesReport: React.FC = () => {
                   <Tooltip formatter={(v: number) => `${won(v)}원`} />
                   <Legend />
                   <Bar dataKey="매출" fill="#94a3b8" />
-                  <Bar dataKey="수익" fill="#2563eb" />
+                  <Bar dataKey="순수익" fill="#2563eb" />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -216,29 +263,44 @@ export const SalesReport: React.FC = () => {
             </div>
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500"><tr>
-                {['프로젝트', '회차', '날짜', '수량', '매출', '구매비용', '택배비', '수수료·기타', '수익', '수익률', '수익 빠진 줄', ''].map(h => <th key={h} className={th}>{h}</th>)}
+                {['프로젝트', '회차', '날짜', '수량', '매출', '구매비용', '택배비', '수수료·기타', '수익', '백마진', '순수익', '순수익률', '수익 빠진 줄', ''].map(h => <th key={h} className={th}>{h}</th>)}
               </tr></thead>
               <tbody>
                 {rounds.map(r => (
-                  <tr key={`${r.project}|${r.round}`}>
+                  <React.Fragment key={`${r.project}|${r.round}`}>
+                  <tr>
                     <td className={td}>{PROJECT_LABEL[r.project as Project] ?? r.project}</td><td className={td}>{r.round}</td><td className={td}>{r.firstDate}</td>
                     <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td><td className={num}>{won(r.purchase)}</td>
-                    <td className={num}>{won(r.shipping)}</td><td className={num}>{won(r.other)}</td><td className={`${num} font-bold`}>{won(r.profit)}</td>
-                    <td className={num}>{pct(r.profit, r.sales)}</td><td className={`${num} text-amber-700`}>{r.missing || ''}</td>
+                    <td className={num}>{won(r.shipping)}</td><td className={num}>{won(r.other)}</td><td className={num}>{won(r.profit)}</td>
+                    <td className={num}>
+                      <button onClick={() => setOpenBM(openBM === `${r.project}|${r.round}` ? null : `${r.project}|${r.round}`)} className="text-blue-600 hover:underline" title="백마진 갯수 입력">
+                        {r.backMargin ? won(r.backMargin) : '입력'}
+                      </button>
+                    </td>
+                    <td className={`${num} font-bold`}>{won(r.net)}</td>
+                    <td className={num}>{pct(r.net, r.sales)}</td><td className={`${num} text-amber-700`}>{r.missing || ''}</td>
                     <td className={`${td} text-right`}>
                       <button onClick={() => deleteRound(r)} title="이 회차 정산 기록 전체 삭제" className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600"><Trash2 size={13} />삭제</button>
                     </td>
                   </tr>
+                  {openBM === `${r.project}|${r.round}` && (
+                    <tr><td colSpan={14} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
+                      <BackMarginEditor project={r.project} round={r.round} records={filtered} info={productInfo} saved={backMargins}
+                        onSaved={row => setBackMargins(list => [...list.filter(b => !(b.project === row.project && b.round_label === row.round_label && b.sku === row.sku)), ...(row.qty ? [row] : [])])} />
+                    </td></tr>
+                  )}
+                  </React.Fragment>
                 ))}
                 {rounds.length > 0 && (
                   <tr className="bg-slate-50 font-bold text-slate-900">
                     <td className={td} colSpan={3}>합계</td>
                     <td className={num}>{won(total.qty)}</td><td className={num}>{won(total.sales)}</td><td className={num}>{won(total.purchase)}</td>
                     <td className={num}>{won(total.shipping)}</td><td className={num}>{won(total.other)}</td><td className={num}>{won(total.profit)}</td>
-                    <td className={num}>{pct(total.profit, total.sales)}</td><td className={`${num} text-amber-700`}>{total.missing || ''}</td><td className={td} />
+                    <td className={num}>{won(total.backMargin)}</td><td className={num}>{won(total.net)}</td>
+                    <td className={num}>{pct(total.net, total.sales)}</td><td className={`${num} text-amber-700`}>{total.missing || ''}</td><td className={td} />
                   </tr>
                 )}
-                {rounds.length === 0 && <tr><td colSpan={12} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
+                {rounds.length === 0 && <tr><td colSpan={14} className="p-6 text-center text-slate-400">회차가 있는 정산 기록이 없습니다.</td></tr>}
               </tbody>
             </table>
           </div>
