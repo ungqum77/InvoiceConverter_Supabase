@@ -3,10 +3,10 @@ import * as XLSX from 'xlsx';
 import { ArrowDown, ArrowUp, Download, ExternalLink, Pencil, RefreshCw, Search, Truck, Upload } from 'lucide-react';
 import { Button } from '../components/Button';
 import {
-  fetchShipments, trackParcels, saveParcelStatus, saveShipments, registerShipments, updateShipmentTracking, fetchOrderRounds,
-  fetchOrderFiles, saveOrderFile, downloadOrderFile, OrderFileRow, ShipmentFull, ParcelEvent,
+  fetchShipments, trackParcels, saveParcelStatus, saveShipments, clearParcelStatus, updateShipmentTracking, fetchOrderRounds,
+  fetchOrderFiles, saveOrderFile, downloadOrderFile, OrderFileRow, ShipmentFull, ShipmentRow, ParcelEvent,
 } from '../services/dbService';
-import { findOriginalKeyCol, shipmentCols, shipmentOf, shipmentsFromSheet, splitKeys, trackingWrites } from '../services/trackingMatch';
+import { mergeWithSaved, shipmentsFromSheet, trackingWrites } from '../services/trackingMatch';
 import { cellRef } from '../services/xlsxPaint';
 import { carrierOf, DIRECT_KINDS, PARCEL_STATUSES, parcelGroups } from '../services/parcel';
 
@@ -82,7 +82,6 @@ export const Shipments: React.FC = () => {
   const [files, setFiles] = useState<OrderFileRow[]>([]);
   const [showFiles, setShowFiles] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const origRef = useRef<HTMLInputElement>(null);
 
   const load = async () => {
     setLoading(true);
@@ -94,44 +93,34 @@ export const Shipments: React.FC = () => {
   };
   useEffect(() => { load(); }, []);
 
-  /** 송장이 찍힌 주문서·발주서를 바로 올려 저장한다 (송장 변환·입력하기를 거치지 않았을 때) */
+  /**
+   * 키토·다온 주문서 올리기: 파일을 보관하고(같은 회차 예전 파일은 바꿈), 송장이 있는 줄은 저장한다.
+   * 파일에 송장이 없는 줄은 저장된 송장을 지키고, 저장된 송장이 바뀌면 먼저 묻는다.
+   */
   const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = Array.from(e.target.files ?? []);
+    const list: File[] = Array.from(e.target.files ?? []);
     e.target.value = '';
-    const rows = [], errors: string[] = [];
-    for (const f of files) {
+    const saved = new Map<string, Edit>();
+    parcels.forEach(p => p.keys.forEach(k => saved.set(k, { courier: p.courier, tracking: p.tracking })));
+    const read: { f: File; keyHeader: string; rows: ShipmentRow[] }[] = [], msgs: string[] = [];
+    for (const f of list) {
       try {
         const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
         // 송장번호는 화면에 보이는 글자 그대로 (앞자리 0, 긴 숫자 보존)
         const r = shipmentsFromSheet(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }) as unknown[][]);
-        if (r.error) errors.push(`${f.name}: ${r.error}`); else rows.push(...r.rows);
-      } catch (err: any) { errors.push(`${f.name}: ${err.message}`); }
-    }
-    try {
-      if (rows.length) await saveShipments(rows);
-      alert([`송장 ${rows.length}건을 저장했습니다.`, ...errors].join('\n'));
-    } catch (err: any) { alert('저장 실패: ' + err.message); }
-    load();
-  };
-
-  /** 키토·다온 원본 주문서 보관. 처음 보는 주문은 '송장 대기'로 등록하고, 이미 있는 주문의 송장은 건드리지 않는다 */
-  const onOriginal = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const list: File[] = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    const msgs: string[] = [];
-    for (const f of list) {
-      try {
-        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-        const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }) as unknown[][];
-        const head = aoa[0] ?? [];
-        const keyCol = findOriginalKeyCol(head);
-        if (keyCol < 0) { msgs.push(`${f.name}: 상품발주번호·상품주문번호 열이 없어 키토·다온 원본이 아닙니다.`); continue; }
-        const cols = shipmentCols(head);
-        const rows = aoa.slice(1).flatMap(r => splitKeys(r?.[keyCol]).map(k => shipmentOf(r, cols, k)));
-        await registerShipments(rows);
-        await saveOrderFile(f, f.name, String(head[keyCol]), rows.map(r => r.order_key));
-        msgs.push(`${f.name}: 주문 ${rows.length}줄 보관`);
+        if (r.error) msgs.push(`${f.name}: ${r.error}`); else read.push({ f, keyHeader: r.keyHeader, rows: r.rows });
       } catch (err: any) { msgs.push(`${f.name}: ${err.message}`); }
+    }
+    const merged = read.map(x => ({ ...x, ...mergeWithSaved(x.rows, saved) }));
+    const changed = merged.flatMap(x => x.changed);
+    if (changed.length && !window.confirm(`이미 저장된 송장 ${changed.length}건이 파일 내용으로 바뀝니다.\n(화면에서 고친 송장이면 예전 값으로 돌아갈 수 있습니다)\n\n계속할까요?`)) return;
+    for (const x of merged) {
+      try {
+        await saveShipments(x.rows);
+        if (x.changed.length) await clearParcelStatus(x.changed);
+        await saveOrderFile(x.f, x.f.name, x.keyHeader, x.rows.map(r => r.order_key));
+        msgs.push(`${x.f.name}: 주문 ${x.rows.length}건 (송장 있음 ${x.rows.filter(r => r.tracking_no).length}건) 저장, 원본 보관`);
+      } catch (err: any) { msgs.push(`${x.f.name}: 저장 실패 ${err.message}`); }
     }
     alert(msgs.join('\n'));
     load();
@@ -222,14 +211,12 @@ export const Shipments: React.FC = () => {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Truck size={24} /> 보낸 택배</h1>
-          <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 송장이 찍힌 주문서를 바로 올리세요. 같은 송장번호(합포장)는 한 줄이고 받는 사람을 모두 적습니다. 직접배송은 사람마다 한 줄입니다. 상태를 누르면 자세한 기록을 보고, 제목을 누르면 정렬합니다. 연필을 눌러 송장·택배사를 고치고 저장하면, 보관한 키토·다온 원본 주문서에 채워 양식 그대로 내려받을 수 있습니다.</p>
+          <p className="text-sm text-slate-500 mt-1 break-keep">송장 변환에서 발주서를 만들면 주문이 등록되고, '택배사, 송장번호 입력하기'를 하면 송장이 채워집니다. 그 과정을 안 거쳤으면 키토·다온 주문서(송장이 찍혀 있어도, 없어도 됨)를 바로 올리세요. 같은 회차 파일을 다시 올리면 새 파일로 바뀝니다. 같은 송장번호(합포장)는 한 줄이고 받는 사람을 모두 적습니다. 직접배송은 사람마다 한 줄입니다. 상태를 누르면 자세한 기록을 보고, 제목을 누르면 정렬합니다. 연필을 눌러 송장·택배사를 고치고 저장하면, 보관한 키토·다온 원본 주문서에 채워 양식 그대로 내려받을 수 있습니다.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={load}>새로고침</Button>
-          <Button variant="secondary" size="sm" icon={<Upload size={14} />} onClick={() => fileRef.current?.click()}>송장 찍힌 주문서 올리기</Button>
+          <Button variant="secondary" size="sm" icon={<Upload size={14} />} onClick={() => fileRef.current?.click()} title="여러 파일을 한꺼번에 고를 수 있습니다">키토·다온 주문서 올리기</Button>
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple className="hidden" onChange={onUpload} />
-          <Button variant="secondary" size="sm" icon={<Upload size={14} />} onClick={() => origRef.current?.click()}>키토·다온 원본 주문서 올리기</Button>
-          <input ref={origRef} type="file" accept=".xlsx,.xls,.csv" multiple className="hidden" onChange={onOriginal} />
           <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={() => setShowFiles(v => !v)}>원본 양식으로 내려받기 ({scopedFiles.length})</Button>
           <Button size="sm" icon={<Truck size={14} />} disabled={!!progress.startsWith('조회 중') || !pending.length} onClick={() => track(pending)}>
             배송완료 아닌 {pending.length}건 상태 조회
@@ -262,7 +249,7 @@ export const Shipments: React.FC = () => {
           <div className="font-bold text-slate-800">보관한 원본 주문서 {project || round ? `(${[PROJECT_NAME[project] ?? project, round].filter(Boolean).join(' ')})` : ''}</div>
           <p className="text-xs text-slate-500 break-keep">지금 저장된 송장번호·택배사를 채워 원래 파일 이름과 양식 그대로 내려받습니다. 택배사·운송장번호 열이 없으면 맨 뒤에 붙입니다. 칸 색·글꼴 같은 서식은 빠질 수 있습니다.</p>
           {editCount > 0 && <div className="text-amber-700 font-bold">고친 내용을 먼저 저장해야 파일에 들어갑니다.</div>}
-          {!scopedFiles.length && <div className="text-slate-400 break-keep">보관한 원본이 없습니다. '키토·다온 원본 주문서 올리기'로 올리거나, 송장 변환·'택배사, 송장번호 입력하기'를 하면 자동으로 보관됩니다.</div>}
+          {!scopedFiles.length && <div className="text-slate-400 break-keep">보관한 원본이 없습니다. '키토·다온 주문서 올리기'로 올리거나, 송장 변환·'택배사, 송장번호 입력하기'를 하면 자동으로 보관됩니다.</div>}
           {scopedFiles.map(f => (
             <div key={f.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
               <span className="font-bold break-all">{f.file_name}</span>

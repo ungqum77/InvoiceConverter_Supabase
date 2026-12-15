@@ -94,15 +94,28 @@ export const shipmentOf = (row: unknown[], c: ShipmentCols, key: string, trackin
   };
 };
 
-/** 송장번호가 찍힌 주문서·발주서 → 보낸 택배 목록. 합포장으로 KEY 가 여러 개 적힌 칸은 KEY 마다 한 건 */
+/** 주문서 → 보낸 택배 목록 (송장이 없는 줄은 tracking_no ''). 합포장으로 KEY 가 여러 개 적힌 칸은 KEY 마다 한 건 */
 export const shipmentsFromSheet = (aoa: unknown[][]) => {
   const c = shipmentCols(aoa[0] ?? []);
-  if (c.key < 0 || c.tracking < 0) return { rows: [], error: `${c.key < 0 ? '주문 KEY 열(상품발주번호·상품주문번호)' : '운송장번호 열'}을 찾지 못했습니다.` };
-  const rows = aoa.slice(1).flatMap(r => {
-    const tracking = keyText(r?.[c.tracking]);
-    return tracking ? splitKeys(r?.[c.key]).map(k => shipmentOf(r, c, k, tracking)) : [];
+  if (c.key < 0) return { rows: [], keyHeader: '', error: '주문 KEY 열(상품발주번호·상품주문번호)을 찾지 못했습니다.' };
+  const rows = aoa.slice(1).flatMap(r => splitKeys(r?.[c.key]).map(k => shipmentOf(r, c, k)));
+  return { rows, keyHeader: String(aoa[0][c.key]) };
+};
+
+/**
+ * 새로 올린 주문서와 저장된 송장 합치기: 파일에 송장이 없으면 저장된 송장을 지키고,
+ * 저장된 송장이 파일 값으로 바뀌는 주문은 changed 로 알린다 (덮어쓰기 전에 묻기).
+ */
+export const mergeWithSaved = <R extends { order_key: string; courier: string; tracking_no: string }>(rows: R[], saved: Map<string, { courier: string; tracking: string }>) => {
+  const changed: string[] = [];
+  const out = rows.map(r => {
+    const s = saved.get(r.order_key);
+    if (!s?.tracking) return r;
+    if (!r.tracking_no) return { ...r, tracking_no: s.tracking, courier: r.courier || s.courier };
+    if (r.tracking_no !== s.tracking) changed.push(r.order_key);
+    return r;
   });
-  return { rows };
+  return { rows: out, changed };
 };
 
 /**

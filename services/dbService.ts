@@ -1087,6 +1087,13 @@ export const updateShipmentTracking = async (orderKeys: string[], courier: strin
         if (error) throw error;
     }
 };
+/** 송장이 바뀐 주문의 예전 조회 결과를 지운다 */
+export const clearParcelStatus = async (orderKeys: string[]) => {
+    for (let i = 0; i < orderKeys.length; i += 200) {
+        const { error } = await supabase.from('shipments').update({ status: null, status_detail: null, checked_at: null }).in('order_key', orderKeys.slice(i, i + 200));
+        if (error) throw error;
+    }
+};
 /** 주문 KEY → 프로젝트·회차 (판매 기록에서) */
 export const fetchOrderRounds = async (): Promise<Map<string, { project: string; round: string }>> => {
     const out = new Map<string, { project: string; round: string }>();
@@ -1108,12 +1115,12 @@ export const fetchOrderFiles = async (): Promise<OrderFileRow[]> => {
     if (error) throw error;
     return data || [];
 };
-/** 원본을 저장소에 올린다. 같은 주문을 담은 예전 파일(KEY 가 모두 새 파일에 있음)은 지운다 */
+/** 원본을 저장소에 올린다. 주문 KEY 가 하나라도 겹치는 예전 파일(같은 회차)은 새 파일로 바꾼다 */
 export const saveOrderFile = async (file: Blob, fileName: string, keyHeader: string, keys: string[]) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('인증이 만료되었습니다.');
     const keySet = new Set(keys);
-    const old = (await fetchOrderFiles()).filter(f => f.order_keys.every(k => keySet.has(k)));
+    const old = (await fetchOrderFiles()).filter(f => f.order_keys.some(k => keySet.has(k)));
     const ext = (fileName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
     // shortcut: 거래명세서용 'statements' 버킷(관리자 전용)을 같이 쓴다. 용량이 커지면 버킷을 나눈다
     const path = `${user.id}/orders/${crypto.randomUUID()}.${ext}`;

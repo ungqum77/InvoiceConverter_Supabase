@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import XLSX from 'xlsx';
 import JSZip from 'jszip';
-import { findOriginalKeyCol, pickCourierKeyCol, buildTrackingMap, splitKeys, duplicateKeys, keyText, shipmentsFromSheet } from './trackingMatch.ts';
+import { findOriginalKeyCol, pickCourierKeyCol, buildTrackingMap, splitKeys, duplicateKeys, keyText, shipmentsFromSheet, mergeWithSaved } from './trackingMatch.ts';
 import { cellRef, multiKeyCells, paintCells } from './xlsxPaint.ts';
 
 // KEY 열 찾기: 키토 상품발주번호, 다온 상품주문번호. 주문번호는 고르지 않는다
@@ -40,7 +40,7 @@ assert.equal(XLSX.utils.sheet_to_json(XLSX.read(painted).Sheets.Sheet1, { header
 
 console.log('trackingMatch.test.ts OK');
 
-// 송장 찍힌 주문서 → 보낸 택배: 합포장 KEY 는 KEY 마다, 송장 없는 줄은 뺀다
+// 주문서 → 보낸 택배: 합포장 KEY 는 KEY 마다, 송장 없는 줄은 tracking_no ''
 {
   const sheet = [
     ['상품주문번호', '수취인명', '수취인연락처', '배송지', '상품명', '옵션정보', '수량', '택배사', '송장번호'],
@@ -49,9 +49,19 @@ console.log('trackingMatch.test.ts OK');
   ];
   const { rows, error } = shipmentsFromSheet(sheet);
   if (error) throw new Error(error);
-  if (rows.length !== 2 || rows[1].order_key !== 'A2' || rows[0].tracking_no !== '123456789012') throw new Error('shipmentsFromSheet: ' + JSON.stringify(rows));
+  if (rows.length !== 3 || rows[1].order_key !== 'A2' || rows[0].tracking_no !== '123456789012' || rows[2].tracking_no !== '') throw new Error('shipmentsFromSheet: ' + JSON.stringify(rows));
   if (rows[0].receiver !== '홍길동' || rows[0].product !== '전복죽 / 3개입' || rows[0].qty !== 2 || rows[0].courier !== 'CJ대한통운') throw new Error('shipmentsFromSheet cols: ' + JSON.stringify(rows[0]));
   if (!shipmentsFromSheet([['이름', '송장번호']]).error) throw new Error('KEY 열 없을 때 오류가 나야 함');
+
+  // 저장된 송장과 합치기: 파일이 비면 저장값 유지, 다르면 changed
+  const saved = new Map([['A1', { courier: '로젠', tracking: '999' }], ['A3', { courier: '한진', tracking: '777' }]]);
+  const m = mergeWithSaved(rows, saved);
+  assert.deepEqual(m.changed, ['A1']);
+  assert.equal(m.rows[0].tracking_no, '123456789012');
+  assert.equal(m.rows[2].tracking_no, '777');
+  assert.equal(m.rows[2].courier, '한진');
+  assert.equal(m.rows[1].tracking_no, '123456789012');
+  console.log('mergeWithSaved OK');
 }
 
 {
