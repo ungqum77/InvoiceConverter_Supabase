@@ -2,6 +2,7 @@
 import { supabase } from './supabase';
 import type { SupplierHistoryEntry } from './project';
 import type { Party } from './hometax/types';
+import { parcelGroups } from './parcel';
 import { Product, InvoiceTemplate, UserProfile, Tier, ActivityLog, SalesRecord, AppSettings, AnalyticsEvent, BlogPost, UserGuide, Supplier, ProductGroup } from '../types';
 
 export type { AppSettings };
@@ -1037,17 +1038,17 @@ export const registerShipments = async (rows: ShipmentRow[]) => {
         if (error) throw error;
     }
 };
-/** 주문 KEY → 송장번호 (박스 수 세기용) */
+/** 주문 KEY → 박스 묶음 (박스 수 세기용). 합포장은 같은 묶음, 직접배송은 받는 사람마다 한 묶음 */
 export const fetchTrackingByKey = async (): Promise<Map<string, string>> => {
-    const out = new Map<string, string>();
+    const rows: any[] = [];
     const PAGE = 1000;
     for (let from = 0; ; from += PAGE) {
-        const { data, error } = await supabase.from('shipments').select('order_key,tracking_no').order('id').range(from, from + PAGE - 1);
+        const { data, error } = await supabase.from('shipments').select('order_key,courier,tracking_no,receiver,address').order('id').range(from, from + PAGE - 1);
         if (error) throw error;
-        (data || []).forEach((r: any) => { if (r.tracking_no) out.set(r.order_key, r.tracking_no); });
+        rows.push(...(data || []).filter((r: any) => r.tracking_no));
         if (!data || data.length < PAGE) break;
     }
-    return out;
+    return new Map([...parcelGroups(rows)].map(([k, g]) => [k, g.id]));
 };
 export interface ParcelEvent { time: string; location: string; status: string; description: string }
 export interface ShipmentFull extends ShipmentRow { id: string; status: string | null; status_detail: ParcelEvent[] | null; checked_at: string | null; created_at: string }

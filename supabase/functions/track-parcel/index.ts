@@ -1,4 +1,4 @@
-// 택배 배송 조회 (관리자 전용): CJ대한통운·롯데·로젠·우체국의 홈페이지 배송조회가 쓰는 주소를 그대로 부른다 (키 없음).
+// 택배 배송 조회 (관리자 전용): CJ대한통운·롯데·로젠·우체국·한진의 홈페이지 배송조회가 쓰는 주소를 그대로 부른다 (키 없음).
 // 조회 방식은 shlee322/delivery-tracker (Elastic License 2.0) 의 택배사 코드를 참고했다.
 // shortcut: 택배사가 조회 화면을 바꾸면 그 택배사 부분이 깨진다. 그때 같은 저장소의 최신 코드를 보고 고친다.
 import * as cheerio from "npm:cheerio@1";
@@ -59,7 +59,24 @@ async function epost(no: string): Promise<Ev[]> {
   });
 }
 
-const CARRIERS: Record<string, (no: string) => Promise<Ev[]>> = { cj, lotte, logen, epost };
+async function hanjin(no: string): Promise<Ev[]> {
+  const res = await fetch("https://www.hanjin.com/kor/CMS/DeliveryMgr/WaybillResult.do", {
+    method: "POST", headers: { ...UA, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ wblnum: no, mCode: "MN038", schLang: "KR" }).toString(),
+  });
+  const html = await res.text();
+  if (html.includes("운송장이 등록되지 않")) return [];
+  const $ = cheerio.load(html);
+  const stage = (s: string): Stage => (s.includes("배송완료") ? "delivered" : s.includes("접수") ? "pickup" : /이동중|도착|입고|배송준비|배송을 준비|배송출발/.test(s) ? "transit" : null);
+  // 첫 표는 보낸·받는 분, 둘째 표가 배송 기록 (날짜·시간·위치·내용)
+  return $("table").eq(1).find("tr").toArray().flatMap(tr => {
+    const td = $(tr).find("td").toArray().map(x => clean($(x).text()));
+    if (td.length < 4 || !/^\d/.test(td[0])) return []; // 제목 줄 건너뜀
+    return [{ time: `${td[0]} ${td[1]}`, location: td[2], status: td[3], description: td[3], stage: stage(td[3]) }];
+  });
+}
+
+const CARRIERS: Record<string, (no: string) => Promise<Ev[]>> = { cj, lotte, logen, epost, hanjin };
 const LABEL = { pickup: "집하", transit: "배송중", delivered: "배송완료" } as const;
 const RANK = { pickup: 1, transit: 2, delivered: 3 } as const;
 
