@@ -29,7 +29,8 @@ const won = (n: number | null | undefined) => (n == null ? '' : Math.round(n).to
 
 export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'ALL' | Project }> = ({ records, project }) => {
   const [products, setProducts] = useState(new Map<string, Product>());
-  const [round, setRound] = useState('');
+  // 명세서 한 장이 여러 회차(예: 11차+12차)를 합쳐 청구하기도 해서 회차를 여러 개 고른다
+  const [picked, setPicked] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [trackingOf, setTrackingOf] = useState(new Map<string, string>());
@@ -43,17 +44,19 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
     scoped.forEach(r => { const k = `${r.project}|${roundLabel(r)}`; if (String(r.order_date) > (last.get(k) ?? '')) last.set(k, String(r.order_date)); });
     return [...last].sort((a, b) => b[1].localeCompare(a[1])).map(([k]) => k);
   }, [scoped]);
-  useEffect(() => { if (!rounds.includes(round)) setRound(rounds[0] ?? ''); }, [rounds]);
+  useEffect(() => { setPicked(p => { const kept = p.filter(k => rounds.includes(k)); return kept.length ? kept : rounds.slice(0, 1); }); }, [rounds]);
+  const inPicked = useMemo(() => scoped.filter(r => picked.includes(`${r.project}|${roundLabel(r)}`)), [scoped, picked]);
+  const roundName = (k: string) => k.split('|').map((v, i) => (i === 0 ? PROJECT_LABEL[v as Project] ?? v : v)).join(' ');
 
-  /** 회차의 공급처 → 제품별 발주 수량·구매비용·택배비, 그리고 주문 KEY (박스 수 세기) */
+  /** 고른 회차들의 공급처 → 제품별 발주 수량·구매비용·택배비, 그리고 주문 KEY (박스 수 세기) */
   const orderKeys = useMemo(() => {
     const out = new Map<string, (string | undefined)[]>();
-    scoped.filter(r => `${r.project}|${roundLabel(r)}` === round).forEach(r => out.set(supplierOf(r), [...(out.get(supplierOf(r)) ?? []), r.order_id]));
+    inPicked.forEach(r => out.set(supplierOf(r), [...(out.get(supplierOf(r)) ?? []), r.order_id]));
     return out;
-  }, [scoped, round]);
+  }, [inPicked]);
   const ordered = useMemo(() => {
     const out = new Map<string, Map<string, OrderedProduct>>();
-    scoped.filter(r => `${r.project}|${roundLabel(r)}` === round).forEach(r => {
+    inPicked.forEach(r => {
       const sup = supplierOf(r);
       const byP = out.get(sup) ?? new Map<string, OrderedProduct>();
       const id = r.product_id || r.product_sku || r.product_name;
@@ -65,11 +68,11 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
       out.set(sup, byP);
     });
     return out;
-  }, [scoped, round]);
+  }, [inPicked]);
   const supplierNames = [...ordered.keys()].sort();
 
   const addFiles = async (list: FileList | File[] | null) => {
-    if (!list?.length || !round) return;
+    if (!list?.length || !picked.length) return;
     const catalog = Object.fromEntries(supplierNames.map(s => [s, [...ordered.get(s)!.values()].map(p => p.name)]));
     const added = Array.from(list).map((f, i) => ({ f, doc: { id: Date.now() + i, name: f.name, status: 'reading', supplier: '' } as Doc }));
     setDocs(d => [...d, ...added.map(a => a.doc)]);
@@ -112,12 +115,21 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
   return (
     <div className="space-y-4" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
       <div className="flex flex-wrap items-center gap-3 text-sm bg-white rounded-xl border border-slate-200 p-3">
-        <label className="flex items-center gap-1.5">회차
-          <select value={round} onChange={e => { setRound(e.target.value); setDocs([]); setEdits({}); }} className="border rounded px-2 py-1">
-            {rounds.map(r => <option key={r} value={r}>{r.split('|').map((v, i) => (i === 0 ? PROJECT_LABEL[v as Project] ?? v : v)).join(' ')}</option>)}
-          </select></label>
+        <div className="w-full">
+          <div className="mb-1">회차 <span className="text-xs text-slate-500">명세서가 여러 회차를 합친 것이면 모두 체크하세요 (발주서를 올린 회차)</span></div>
+          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+            {rounds.map(k => {
+              const on = picked.includes(k);
+              return (
+                <label key={k} className={`flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer ${on ? 'bg-blue-50 border-blue-400 text-blue-800 font-medium' : 'border-slate-200 text-slate-600'}`}>
+                  <input type="checkbox" checked={on} onChange={() => setPicked(p => (on ? p.filter(x => x !== k) : [...p, k]))} />{roundName(k)}
+                </label>
+              );
+            })}
+          </div>
+        </div>
         <label className="flex items-center gap-1.5">거래명세서 (엑셀·이미지·PDF, 여러 개)
-          <input type="file" multiple accept={STATEMENT_ACCEPT} disabled={!round}
+          <input type="file" multiple accept={STATEMENT_ACCEPT} disabled={!picked.length}
             onChange={e => { addFiles(e.target.files); e.target.value = ''; }} className="text-xs" /></label>
         <span className="text-xs text-slate-500">캡처한 화면은 이 화면에서 <b>Ctrl+V</b>로 붙여넣거나, 파일을 끌어다 놓아도 됩니다. AI(Claude)가 읽고, 한 장에 수십 초 걸립니다.</span>
       </div>
@@ -267,7 +279,7 @@ export const StatementCheckPanel: React.FC<{ records: SalesRecord[]; project: 'A
         );
       })}
 
-      {round && bySupplier.length > 0 && missing.length > 0 && (
+      {bySupplier.length > 0 && missing.length > 0 && (
         <div className="text-xs text-slate-500">명세서를 아직 안 올린 공급처: {missing.join(', ')}</div>
       )}
     </div>
