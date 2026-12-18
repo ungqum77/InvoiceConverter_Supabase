@@ -505,8 +505,12 @@ export const InvoiceConverter: React.FC = () => {
   const getResolvedProductName = (order: MatchedOrder) => {
     if (order.status !== 'matched' || !order.product) return { name: '', source: 'none' };
     const product = order.product;
-    if (product.useAdditionalName === true && product.additionalName) return { name: String(product.additionalName).trim(), source: 'alt_name' };
     const option = mapping.option ? String(order.originalData[mapping.option] ?? '').trim() : '';
+    // 추가 제품명을 쓰는 제품도 옵션은 붙인다 (예: 템블렌더 + 색상: 민트)
+    if (product.useAdditionalName === true && product.additionalName) {
+      const alt = String(product.additionalName).trim();
+      return { name: option ? withOption(alt, option) : alt, source: 'alt_name' };
+    }
     if (option) return { name: withOption(product.name, option), source: 'option_col' };
     return { name: product.name, source: 'db_name' };
   };
