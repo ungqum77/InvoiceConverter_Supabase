@@ -20,5 +20,25 @@ for (const [key, t] of Object.entries(QUOTE_TEMPLATES)) {
   assert.doesNotMatch(xml, /t="shared"/);
   writeFileSync(`${process.env.OUT ?? '.'}/test_${key}.xlsx`, out);
 }
-await assert.rejects(fillQuote(readFileSync('public/quote-templates/kito.xlsx'), Array(16).fill(products[0]), 26, new Date()));
+// 양식 줄(키토 15줄)보다 많으면 줄을 늘린다: 20개 → 12~31행, 총계는 27→32행, 아래 도장 그림도 5줄 내려감
+{
+  const many = Array.from({ length: 20 }, (_, i) => ({ ...products[0], name: `제품${i + 1}` }));
+  const out = await fillQuote(readFileSync('public/quote-templates/kito.xlsx'), many as any, 26, new Date());
+  writeFileSync(`${process.env.OUT ?? '.'}/test_KITO_20.xlsx`, out);
+  const z = await JSZip.loadAsync(out);
+  const xml = await z.file('xl/worksheets/sheet1.xml')!.async('string');
+  assert.match(xml, /<c r="B31"[^>]*><is><t xml:space="preserve">제품20<\/t>/);
+  assert.match(xml, /<c r="A31"[^>]*><v>20<\/v><\/c>/);
+  assert.match(xml, /<mergeCell ref="B31:I31"\/>/);
+  assert.match(xml, /<mergeCell ref="A32:M32"\/>/);        // 총계 줄
+  assert.doesNotMatch(xml, /<mergeCell ref="A27:M27"\/>/);
+  assert.match(xml, /<dimension ref="A1:Y63"\/>/);
+  const count = Number(xml.match(/<mergeCells count="(\d+)"/)![1]);
+  assert.equal(count, (xml.match(/<mergeCell ref=/g) || []).length);
+  const rows = [...xml.matchAll(/<row r="(\d+)"/g)].map(m => +m[1]);
+  assert.deepEqual(rows, [...rows].sort((a, b) => a - b));       // 줄 번호 순서 그대로
+  assert.equal(new Set(rows).size, rows.length);
+  const dr = await z.file('xl/drawings/drawing1.xml')!.async('string');
+  assert.deepEqual([...dr.matchAll(/<xdr:row>(\d+)/g)].map(m => +m[1]), [31, 37, 0, 6]);
+}
 console.log('quoteSheet ok');
