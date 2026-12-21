@@ -14,7 +14,6 @@ import { SupplierFormModal, SupplierForm, BLANK_SUPPLIER } from '../components/S
 import { ProductGroupFormModal, ProductGroupForm, BLANK_PRODUCT_GROUP } from '../components/ProductGroupFormModal';
 import { TemplateEditModal } from '../components/TemplateEditModal';
 import { fillQuote, quoteFileName, QUOTE_TEMPLATES } from '../services/quoteSheet';
-import { classifyProject } from '../services/project';
 import { downloadBlob } from '../services/bulkSample';
 
 const YouTubeEmbed = ({ url, title }: { url: string; title: string }) => {
@@ -488,25 +487,18 @@ export const ProductManagement: React.FC = () => {
     return next;
   });
 
-  /** 체크한 제품을 SKU 로 키토/다온에 나눠 각각 견적서 엑셀을 내려받는다 (공급가 = 판매가) */
+  /** 체크한 제품으로 키토·다온 견적서를 둘 다 내려받는다 (공급가 = 판매가). 신규 제품이라 SKU 로 나누지 않는다 */
   const handleMakeQuotes = async () => {
-    const byProject: Record<'KITO' | 'DAON', Product[]> = { KITO: [], DAON: [] };
-    const problems: string[] = [];
-    for (const p of products.filter(p => quoteIds.has(p.id))) {
-      const project = classifyProject(p.sku);
-      if (project === 'UNKNOWN') problems.push(`${p.sku} ${p.name}: 키토·다온 SKU 가 아닙니다`);
-      else if (!p.salesPrice) problems.push(`${p.sku} ${p.name}: 판매가가 비어 있습니다`);
-      else byProject[project].push(p);
-    }
+    const picked = products.filter(p => quoteIds.has(p.id));
+    const problems = picked.filter(p => !p.salesPrice).map(p => `${p.sku} ${p.name}: 판매가가 비어 있습니다`);
     if (problems.length) { alert(`견적서를 만들 수 없습니다.\n\n${problems.join('\n')}`); return; }
     try {
       const today = new Date();
       for (const project of ['KITO', 'DAON'] as const) {
-        if (!byProject[project].length) continue;
         const t = QUOTE_TEMPLATES[project];
         const res = await fetch(t.url);
         if (!res.ok) throw new Error(`견적서 양식 파일을 못 읽었습니다 (${t.url})`);
-        const bytes = await fillQuote(await res.arrayBuffer(), byProject[project], t.lastRow, today);
+        const bytes = await fillQuote(await res.arrayBuffer(), picked, t.lastRow, today);
         downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), quoteFileName(project, today));
       }
     } catch (e: any) {
