@@ -13,6 +13,9 @@ import { BulkProductImport } from '../components/BulkProductImport';
 import { SupplierFormModal, SupplierForm, BLANK_SUPPLIER } from '../components/SupplierFormModal';
 import { ProductGroupFormModal, ProductGroupForm, BLANK_PRODUCT_GROUP } from '../components/ProductGroupFormModal';
 import { TemplateEditModal } from '../components/TemplateEditModal';
+import { fillQuote, quoteFileName, QUOTE_TEMPLATES } from '../services/quoteSheet';
+import { classifyProject } from '../services/project';
+import { downloadBlob } from '../services/bulkSample';
 
 const YouTubeEmbed = ({ url, title }: { url: string; title: string }) => {
     if (!url) return null;
@@ -68,6 +71,7 @@ export const ProductManagement: React.FC = () => {
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [quoteIds, setQuoteIds] = useState<Set<string>>(new Set()); // 견적서에 넣을 제품
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   
   // Product Fields
@@ -478,6 +482,38 @@ export const ProductManagement: React.FC = () => {
     setIsBulkModalOpen(true);
   };
 
+  const toggleQuote = (id: string) => setQuoteIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  /** 체크한 제품을 SKU 로 키토/다온에 나눠 각각 견적서 엑셀을 내려받는다 (공급가 = 판매가) */
+  const handleMakeQuotes = async () => {
+    const byProject: Record<'KITO' | 'DAON', Product[]> = { KITO: [], DAON: [] };
+    const problems: string[] = [];
+    for (const p of products.filter(p => quoteIds.has(p.id))) {
+      const project = classifyProject(p.sku);
+      if (project === 'UNKNOWN') problems.push(`${p.sku} ${p.name}: 키토·다온 SKU 가 아닙니다`);
+      else if (!p.salesPrice) problems.push(`${p.sku} ${p.name}: 판매가가 비어 있습니다`);
+      else byProject[project].push(p);
+    }
+    if (problems.length) { alert(`견적서를 만들 수 없습니다.\n\n${problems.join('\n')}`); return; }
+    try {
+      const today = new Date();
+      for (const project of ['KITO', 'DAON'] as const) {
+        if (!byProject[project].length) continue;
+        const t = QUOTE_TEMPLATES[project];
+        const res = await fetch(t.url);
+        if (!res.ok) throw new Error(`견적서 양식 파일을 못 읽었습니다 (${t.url})`);
+        const bytes = await fillQuote(await res.arrayBuffer(), byProject[project], t.lastRow, today);
+        downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), quoteFileName(project, today));
+      }
+    } catch (e: any) {
+      alert(e?.message || String(e));
+    }
+  };
+
   const bundleCount = products.filter(p => p.bundleShipping).length;
   const filteredProducts = products.filter(p => p.sku.toLowerCase().includes(searchTerm.toLowerCase()) || p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.supplierName.toLowerCase().includes(searchTerm.toLowerCase()));
   const currentTier = profile?.tier || { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1 };
@@ -790,6 +826,7 @@ export const ProductManagement: React.FC = () => {
                     )}
                   </p>
                   <div className="flex gap-2">
+                  <Button size="sm" variant="secondary" onClick={handleMakeQuotes} disabled={quoteIds.size === 0} icon={<FileSpreadsheet size={16} />}>견적서 만들기{quoteIds.size > 0 && ` (${quoteIds.size})`}</Button>
                   <Button size="sm" variant="secondary" onClick={handleBulkModalOpen} icon={<FileUp size={16} />}>대량 등록</Button>
                   <Button size="sm" onClick={() => handleOpenProductModal()} icon={<Plus size={16} />}>개별 등록</Button>
                   </div>
@@ -803,6 +840,7 @@ export const ProductManagement: React.FC = () => {
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 border-b text-slate-500 font-bold uppercase tracking-wider">
                         <tr>
+                            <th className="pl-4 py-3 w-8" title="견적서에 넣을 제품">견적</th>
                             <th className="px-6 py-3">SKU</th>
                             <th className="px-6 py-3">제품명</th>
                             <th className="px-6 py-3">발주처</th>
@@ -816,6 +854,9 @@ export const ProductManagement: React.FC = () => {
                       <tbody className="divide-y divide-slate-100">
                         {filteredProducts.map((p) => (
                             <tr key={p.id} className="hover:bg-slate-50">
+                              <td className="pl-4 py-4">
+                                <input type="checkbox" aria-label={`${p.name} 견적서에 넣기`} checked={quoteIds.has(p.id)} onChange={() => toggleQuote(p.id)} />
+                              </td>
                               <td className="px-6 py-4 font-mono">{p.sku}</td>
                               <td className="px-6 py-4 font-medium">
                                 {p.name}
