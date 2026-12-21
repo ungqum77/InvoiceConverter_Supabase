@@ -71,7 +71,7 @@ export const ProductManagement: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [quoteIds, setQuoteIds] = useState<Set<string>>(new Set()); // 견적서에 넣을 제품
-  const [sortNewest, setSortNewest] = useState(true);                 // 등록일 최신순
+  const [sortBy, setSortBy] = useState<'new' | 'old' | 'group' | 'supplier'>('new');
   const [fromDate, setFromDate] = useState('');                       // 이 날짜 이후 등록한 제품만
   const [quoteFilter, setQuoteFilter] = useState<'all' | 'none' | 'done'>('all');
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -522,7 +522,15 @@ export const ProductManagement: React.FC = () => {
     && (!fromTime || (p.createdAt != null && new Date(p.createdAt).getTime() >= fromTime))
     && (quoteFilter === 'all' || (quoteFilter === 'done') === !!p.quotedAt));
   // 서버가 등록일 오래된 순으로 준다 (fetchProducts)
-  const filteredProducts = sortNewest ? matched.reverse() : matched;
+  const filteredProducts = sortBy === 'old' ? matched : matched.reverse();
+  // 그룹·발주처 이름순, 같은 이름 안에서는 최신순 (sort 는 안정 정렬). 빈 이름은 맨 뒤로
+  const sortName = (p: Product) => sortBy === 'group' ? (groups.find(g => g.id === p.groupId)?.name ?? '') : sortBy === 'supplier' ? p.supplierName : '';
+  if (sortBy === 'group' || sortBy === 'supplier') {
+    filteredProducts.sort((a, b) => {
+      const x = sortName(a), y = sortName(b);
+      return !x !== !y ? (x ? -1 : 1) : x.localeCompare(y, 'ko');
+    });
+  }
   const shortDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit' }) : '';
   const currentTier = profile?.tier || { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1 };
   
@@ -846,9 +854,11 @@ export const ProductManagement: React.FC = () => {
                   </div>
                   <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
                     <label className="flex items-center gap-1.5">정렬
-                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={sortNewest ? 'new' : 'old'} onChange={e => setSortNewest(e.target.value === 'new')}>
+                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}>
                         <option value="new">등록일 최신순</option>
                         <option value="old">등록일 오래된순</option>
+                        <option value="supplier">발주처순</option>
+                        {schema.productGroups && <option value="group">그룹순</option>}
                       </select>
                     </label>
                     <label className="flex items-center gap-1.5">등록일
