@@ -80,7 +80,12 @@ export async function fillQuote(template: ArrayBuffer | Uint8Array, products: Pr
     lastRow += extra;
   }
 
+  // 비고(V~Y)는 양식 줄마다 정렬·글자 크기가 제각각이라 첫 품목 줄 서식으로 맞춘다
+  const noteCols = ['V', 'W', 'X', 'Y'];
+  const noteStyles = noteCols.map(c => xml.match(new RegExp(`<c r="${c}${FIRST_ROW}"( s="\\d+")?`))?.[1] ?? '');
+
   for (let r = FIRST_ROW; r <= lastRow; r++) {
+    noteCols.forEach((c, i) => { xml = xml.replace(new RegExp(`<c r="${c}${r}"( s="\\d+")?`), `<c r="${c}${r}"${noteStyles[i]}`); });
     const p = products[r - FIRST_ROW];
     const price = p?.salesPrice ?? 0;
     const exempt = p?.vatType === 'exempt';

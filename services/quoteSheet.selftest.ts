@@ -33,6 +33,7 @@ for (const [key, t] of Object.entries(QUOTE_TEMPLATES)) {
   assert.match(xml, /<mergeCell ref="A32:M32"\/>/);        // 총계 줄
   assert.doesNotMatch(xml, /<mergeCell ref="A27:M27"\/>/);
   assert.match(xml, /<dimension ref="A1:Y63"\/>/);
+  for (let r = 13; r <= 31; r++) assert.match(xml, new RegExp(`<c r="V${r}" s="40"`)); // 비고 서식 = 첫 줄
   const count = Number(xml.match(/<mergeCells count="(\d+)"/)![1]);
   assert.equal(count, (xml.match(/<mergeCell ref=/g) || []).length);
   const rows = [...xml.matchAll(/<row r="(\d+)"/g)].map(m => +m[1]);
