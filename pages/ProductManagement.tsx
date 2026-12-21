@@ -14,6 +14,7 @@ import { SupplierFormModal, SupplierForm, BLANK_SUPPLIER } from '../components/S
 import { ProductGroupFormModal, ProductGroupForm, BLANK_PRODUCT_GROUP } from '../components/ProductGroupFormModal';
 import { TemplateEditModal } from '../components/TemplateEditModal';
 import { fillQuote, quoteFileName, QUOTE_TEMPLATES } from '../services/quoteSheet';
+import { compareSortValues, SortValue } from '../services/priceTable';
 import { downloadBlob } from '../services/bulkSample';
 
 const YouTubeEmbed = ({ url, title }: { url: string; title: string }) => {
@@ -71,7 +72,8 @@ export const ProductManagement: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [quoteIds, setQuoteIds] = useState<Set<string>>(new Set()); // 견적서에 넣을 제품
-  const [sortBy, setSortBy] = useState<'new' | 'old' | 'group' | 'supplier'>('new');
+  const [sortNewest, setSortNewest] = useState(true);                 // 등록일 최신순
+  const [colSort, setColSort] = useState<{ col: string; desc: boolean } | null>(null); // 열 제목을 눌러 고른 정렬
   const [fromDate, setFromDate] = useState('');                       // 이 날짜 이후 등록한 제품만
   const [quoteFilter, setQuoteFilter] = useState<'all' | 'none' | 'done'>('all');
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -515,34 +517,6 @@ export const ProductManagement: React.FC = () => {
     }
   };
 
-  const bundleCount = products.filter(p => p.bundleShipping).length;
-  const fromTime = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : 0;
-  const matched = products.filter(p =>
-    (p.sku.toLowerCase().includes(searchTerm.toLowerCase()) || p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.supplierName.toLowerCase().includes(searchTerm.toLowerCase()))
-    && (!fromTime || (p.createdAt != null && new Date(p.createdAt).getTime() >= fromTime))
-    && (quoteFilter === 'all' || (quoteFilter === 'done') === !!p.quotedAt));
-  // 서버가 등록일 오래된 순으로 준다 (fetchProducts)
-  const filteredProducts = sortBy === 'old' ? matched : matched.reverse();
-  // 그룹·발주처 이름순, 같은 이름 안에서는 최신순 (sort 는 안정 정렬). 빈 이름은 맨 뒤로
-  const sortName = (p: Product) => sortBy === 'group' ? (groups.find(g => g.id === p.groupId)?.name ?? '') : sortBy === 'supplier' ? p.supplierName : '';
-  if (sortBy === 'group' || sortBy === 'supplier') {
-    filteredProducts.sort((a, b) => {
-      const x = sortName(a), y = sortName(b);
-      return !x !== !y ? (x ? -1 : 1) : x.localeCompare(y, 'ko');
-    });
-  }
-  const shortDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit' }) : '';
-  const currentTier = profile?.tier || { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1 };
-  
-  const statsBar = (current: number, max: number, label: string) => (
-    <div className="flex flex-col gap-2 w-full">
-      <div className="flex justify-between items-center text-xs text-slate-600"><span className="font-bold">{label}</span><span className="text-slate-400 font-medium">{current} / {max}</span></div>
-      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden border border-slate-200/30"><div className={`h-full rounded-full transition-all duration-700 ease-out ${current >= max ? 'bg-red-500' : 'bg-primary'}`} style={{ width: `${Math.min((current/max)*100, 100)}%` }} /></div>
-    </div>
-  );
-
-  const handleSubscriptionLink = (url: string) => { if (url) window.open(url, '_blank'); else alert("준비 중입니다."); };
-
   // 개당 예상 순수익. 계산식은 services/calc.ts 한 곳에만 존재한다.
   const estProfit = (product: Partial<Product>) => {
       const supplier = product.supplierId
@@ -559,6 +533,41 @@ export const ProductManagement: React.FC = () => {
           qty: 1,
       }).netProfit;
   };
+
+  const bundleCount = products.filter(p => p.bundleShipping).length;
+  const fromTime = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : 0;
+  const matched = products.filter(p =>
+    (p.sku.toLowerCase().includes(searchTerm.toLowerCase()) || p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.supplierName.toLowerCase().includes(searchTerm.toLowerCase()))
+    && (!fromTime || (p.createdAt != null && new Date(p.createdAt).getTime() >= fromTime))
+    && (quoteFilter === 'all' || (quoteFilter === 'done') === !!p.quotedAt));
+  // 서버가 등록일 오래된 순으로 준다 (fetchProducts)
+  const filteredProducts = sortNewest ? matched.reverse() : matched;
+  // 열 제목 정렬. 같은 값끼리는 위 등록일 순서를 그대로 둔다 (sort 는 안정 정렬)
+  const sortGetters: Record<string, (p: Product) => SortValue> = {
+    SKU: p => p.sku, 제품명: p => p.name, 발주처: p => p.supplierName,
+    그룹: p => groups.find(g => g.id === p.groupId)?.name, 매입가: p => p.purchaseCost, 판매가: p => p.salesPrice, 예상마진: p => estProfit(p),
+  };
+  if (colSort) filteredProducts.sort((a, b) => compareSortValues(sortGetters[colSort.col](a), sortGetters[colSort.col](b), colSort.desc));
+  const sortHeader = (col: string, align = '') => (
+    <th className={`px-6 py-3 ${align}`} aria-sort={colSort?.col === col ? (colSort.desc ? 'descending' : 'ascending') : undefined}>
+      <button type="button" className={`uppercase font-bold tracking-wider hover:text-primary ${colSort?.col === col ? 'text-primary' : ''}`} title="눌러서 정렬"
+        onClick={() => setColSort(s => ({ col, desc: s?.col === col && !s.desc }))}>
+        {col}{colSort?.col === col ? (colSort.desc ? ' ▼' : ' ▲') : ''}
+      </button>
+    </th>
+  );
+  const shortDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit' }) : '';
+  const currentTier = profile?.tier || { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1 };
+  
+  const statsBar = (current: number, max: number, label: string) => (
+    <div className="flex flex-col gap-2 w-full">
+      <div className="flex justify-between items-center text-xs text-slate-600"><span className="font-bold">{label}</span><span className="text-slate-400 font-medium">{current} / {max}</span></div>
+      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden border border-slate-200/30"><div className={`h-full rounded-full transition-all duration-700 ease-out ${current >= max ? 'bg-red-500' : 'bg-primary'}`} style={{ width: `${Math.min((current/max)*100, 100)}%` }} /></div>
+    </div>
+  );
+
+  const handleSubscriptionLink = (url: string) => { if (url) window.open(url, '_blank'); else alert("준비 중입니다."); };
+
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 min-h-screen">
@@ -854,11 +863,10 @@ export const ProductManagement: React.FC = () => {
                   </div>
                   <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
                     <label className="flex items-center gap-1.5">정렬
-                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)}>
+                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={colSort ? 'col' : sortNewest ? 'new' : 'old'} onChange={e => { setSortNewest(e.target.value === 'new'); setColSort(null); }}>
                         <option value="new">등록일 최신순</option>
                         <option value="old">등록일 오래된순</option>
-                        <option value="supplier">발주처순</option>
-                        {schema.productGroups && <option value="group">그룹순</option>}
+                        {colSort && <option value="col" disabled>{colSort.col} {colSort.desc ? '내림차순' : '오름차순'} (열 제목)</option>}
                       </select>
                     </label>
                     <label className="flex items-center gap-1.5">등록일
@@ -880,13 +888,13 @@ export const ProductManagement: React.FC = () => {
                       <thead className="bg-slate-50 border-b text-slate-500 font-bold uppercase tracking-wider">
                         <tr>
                             <th className="pl-4 py-3 w-8" title="견적서에 넣을 제품">견적</th>
-                            <th className="px-6 py-3">SKU</th>
-                            <th className="px-6 py-3">제품명</th>
-                            <th className="px-6 py-3">발주처</th>
-                            {schema.productGroups && <th className="px-6 py-3">그룹</th>}
-                            <th className="px-6 py-3 text-right">매입가</th>
-                            <th className="px-6 py-3 text-right">판매가</th>
-                            <th className="px-6 py-3 text-right text-indigo-600">예상마진</th>
+                            {sortHeader('SKU')}
+                            {sortHeader('제품명')}
+                            {sortHeader('발주처')}
+                            {schema.productGroups && sortHeader('그룹')}
+                            {sortHeader('매입가', 'text-right')}
+                            {sortHeader('판매가', 'text-right')}
+                            {sortHeader('예상마진', 'text-right text-indigo-600')}
                             <th className="px-6 py-3 text-right">관리</th>
                         </tr>
                       </thead>

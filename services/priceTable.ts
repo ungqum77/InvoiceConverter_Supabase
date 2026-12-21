@@ -101,7 +101,16 @@ export const PRICE_HEADERS = [
 export const unitProfit = (p: Pick<Product, 'salesPrice' | 'purchaseCost' | 'shippingCost'>) =>
   p.purchaseCost ? (p.salesPrice || 0) - p.purchaseCost - (p.shippingCost || 0) : undefined;
 
-export const salesVatOf = (price: number, vat: VatType | undefined) =>
+export type SortValue = string | number | undefined | null;
+/** 표 열 정렬: 숫자는 크기순, 글자는 가나다순(숫자 섞인 SKU 도 자연스럽게). 빈 값은 방향과 상관없이 맨 뒤 */
+export const compareSortValues = (a: SortValue, b: SortValue, desc = false): number => {
+  const blankA = a === undefined || a === null || a === '', blankB = b === undefined || b === null || b === '';
+  if (blankA || blankB) return blankA === blankB ? 0 : blankA ? 1 : -1;
+  const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'ko', { numeric: true });
+  return desc ? -r : r;
+};
+
+export const salesVatOf =(price: number, vat: VatType | undefined) =>
   vat === 'exempt' ? 0 : Math.round(price / 11);
 
 /** 확인이 필요한 이유. 없으면 빈 배열 */

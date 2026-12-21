@@ -1,6 +1,6 @@
 // 실행: node services/priceTable.test.ts
 import assert from 'node:assert/strict';
-import { parsePriceTable, diffPriceTable, buildPriceTableAoa, unitProfit, priceIssues } from './priceTable.ts';
+import { parsePriceTable, diffPriceTable, buildPriceTableAoa, unitProfit, priceIssues, compareSortValues } from './priceTable.ts';
 
 const db: any[] = [
   { id: '1', sku: 'SUP-0001-P0059', name: '화장지 24롤', supplierName: '창원시축산농협', templateId: 't', salesPrice: 33000, purchaseCost: 26972, shippingCost: 0, vatType: 'taxable' },
@@ -45,5 +45,11 @@ assert.equal(unitProfit(db[0]), 6028);
 const back = parsePriceTable(buildPriceTableAoa(db, '테스트'));
 assert.equal(back.rows.length, 3);
 assert.deepEqual(diffPriceTable(back.rows, db).changes, []);
+
+// 열 정렬: 빈 값은 오름·내림 모두 맨 뒤, SKU 숫자는 자연 정렬
+const sortBy = (xs: any[], desc = false) => [...xs].sort((a, b) => compareSortValues(a, b, desc));
+assert.deepEqual(sortBy(['P10', '', 'P9', null]), ['P9', 'P10', '', null]);
+assert.deepEqual(sortBy([3, undefined, 10, 1], true), [10, 3, 1, undefined]);
+assert.deepEqual(sortBy(['축협', '내서농협', '순수한우곰탕']), ['내서농협', '순수한우곰탕', '축협']);
 
 console.log('priceTable.test.ts OK');

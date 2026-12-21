@@ -10,7 +10,7 @@ import {
 import { classifyProject, Project, PROJECT_LABEL, SupplierHistoryEntry } from '../services/project';
 import {
   parsePriceTable, diffPriceTable, buildPriceTableAoa, unitProfit, priceIssues,
-  PriceChange, PriceField, FIELD_LABEL, DEFAULT_APPLY, PriceRow, META_FIELDS,
+  PriceChange, PriceField, FIELD_LABEL, DEFAULT_APPLY, PriceRow, META_FIELDS, compareSortValues, SortValue,
 } from '../services/priceTable';
 import { COOP_GROUPS } from '../services/report';
 
@@ -20,6 +20,16 @@ import { COOP_GROUPS } from '../services/report';
  * 이미 저장된 정산 기록은 당시 단가를 따로 갖고 있어서 여기서 고쳐도 바뀌지 않는다.
  */
 type ProjectFilter = 'ALL' | Project;
+
+/** 열 제목 → 정렬 값. 값이 없는 열(확인·이력)은 정렬하지 않는다 */
+const COLUMNS: [string, ((p: Product) => SortValue)?][] = [
+  ['프로젝트', p => PROJECT_LABEL[classifyProject(p.sku)]], ['SKU', p => p.sku], ['제품명', p => p.name],
+  ['규격·옵션', p => p.spec], ['카테고리', p => p.category], ['과세', p => (p.vatType === 'exempt' ? '면세' : '과세')],
+  ['공급처', p => p.supplierName], ['판매가', p => p.salesPrice], ['업체공급가', p => p.purchaseCost], ['택배비', p => p.shippingCost],
+  ['개당 수익', p => unitProfit(p)], ['수익률', p => { const u = unitProfit(p); return u !== undefined && p.salesPrice ? u / p.salesPrice : undefined; }],
+  ['상대 SKU', p => p.counterpartSku], ['비고', p => p.note], ['축협 품목군', p => p.coopGroup],
+  ['라면 봉수', p => p.ramenPacks], ['백마진(1개당)', p => p.backMargin], ['확인'], [''],
+];
 
 const won = (n?: number) => (n === undefined ? '' : n.toLocaleString('ko-KR'));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -33,6 +43,7 @@ export const PriceTable: React.FC = () => {
   const [project, setProject] = useState<ProjectFilter>('ALL');
   const [query, setQuery] = useState('');
   const [onlyIssues, setOnlyIssues] = useState(false);
+  const [sort, setSort] = useState({ col: 'SKU', desc: false });
   const [openHistory, setOpenHistory] = useState<string | null>(null);
   const [upload, setUpload] = useState<{ fileName: string; changes: PriceChange[]; missing: PriceRow[] } | null>(null);
   const [apply, setApply] = useState<Record<PriceField, boolean>>(DEFAULT_APPLY);
@@ -61,8 +72,11 @@ export const PriceTable: React.FC = () => {
       .filter(p => project === 'ALL' || classifyProject(p.sku) === project)
       .filter(p => !q || p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || (p.supplierName || '').toLowerCase().includes(q))
       .filter(p => !onlyIssues || priceIssues(p).length > 0)
-      .sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }));
-  }, [products, project, query, onlyIssues]);
+      .sort((a, b) => {
+        const get = COLUMNS.find(c => c[0] === sort.col)![1]!;
+        return compareSortValues(get(a), get(b), sort.desc) || compareSortValues(a.sku, b.sku);
+      });
+  }, [products, project, query, onlyIssues, sort]);
 
   const counts = useMemo(() => {
     const c = { KITO: 0, DAON: 0, UNKNOWN: 0, issues: 0 };
@@ -143,7 +157,7 @@ export const PriceTable: React.FC = () => {
   const input = 'w-full bg-transparent px-1 py-0.5 rounded border border-transparent hover:border-slate-200 focus:border-primary focus:bg-white outline-none';
 
   return (
-    <div className="max-w-[1600px] mx-auto px-4 py-8 min-h-screen">
+    <div className="px-4 py-8 min-h-screen">
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">단가표</h1>
@@ -184,12 +198,20 @@ export const PriceTable: React.FC = () => {
       <datalist id="supplier-names">{suppliers.map(s => <option key={s.id} value={s.name} />)}</datalist>
       <datalist id="coop-groups">{COOP_GROUPS.map(g => <option key={g} value={g} />)}</datalist>
 
-      <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
+      <div className="overflow-auto max-h-[calc(100vh-12rem)] bg-white rounded-xl border border-slate-200">
         <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500 sticky top-0">
+          <thead className="bg-slate-50 text-slate-500 sticky top-0 z-10">
             <tr>
-              {['프로젝트', 'SKU', '제품명', '규격·옵션', '카테고리', '과세', '공급처', '판매가', '업체공급가', '택배비', '개당 수익', '수익률', '상대 SKU', '비고', '축협 품목군', '라면 봉수', '백마진(1개당)', '확인', ''].map(h =>
-                <th key={h} className="px-2 py-2 text-left font-bold whitespace-nowrap">{h}</th>)}
+              {COLUMNS.map(([h, get]) =>
+                <th key={h} className="px-2 py-2 text-left font-bold whitespace-nowrap"
+                  aria-sort={sort.col === h ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+                  {get
+                    ? <button type="button" className={`hover:text-primary ${sort.col === h ? 'text-primary' : ''}`} title="눌러서 정렬"
+                        onClick={() => setSort(s => ({ col: h, desc: s.col === h && !s.desc }))}>
+                        {h}{sort.col === h ? (sort.desc ? ' ▼' : ' ▲') : ''}
+                      </button>
+                    : h}
+                </th>)}
             </tr>
           </thead>
           <tbody>
@@ -205,7 +227,7 @@ export const PriceTable: React.FC = () => {
                 </td>
               );
               const money = (f: 'salesPrice' | 'purchaseCost' | 'shippingCost') => (
-                <td className={`${cell} w-24`}>
+                <td className={`${cell} min-w-[96px]`}>
                   <input className={`${input} text-right`} defaultValue={p[f] || ''} inputMode="numeric"
                     onBlur={e => {
                       const n = Math.round(Number(e.target.value.replace(/[,\s]/g, '')) || 0);
