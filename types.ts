@@ -78,6 +78,8 @@ export interface Product {
   backMargin?: number;     // 백마진 1개당 금액, 원천세 3.3% 포함 전액 (migration-back-margin.sql)
   /** 거래명세서 검수: 이 제품 1개 = 업체 품목 × 개수 (supabase/migration-statement-check.sql) */
   vendorParts?: { item: string; count: number }[];
+  createdAt?: string;  // 등록일
+  quotedAt?: string;   // 마지막으로 견적서를 만든 때 (supabase/migration-product-quoted.sql)
 }
 
 export interface SalesRecord {

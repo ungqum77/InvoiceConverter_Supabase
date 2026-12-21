@@ -36,6 +36,8 @@ const mapProductFromDB = (data: any): Product => ({
   ramenPacks: data.ramen_packs == null ? undefined : Number(data.ramen_packs),
   backMargin: data.back_margin == null ? undefined : Number(data.back_margin),
   vendorParts: Array.isArray(data.vendor_parts) ? data.vendor_parts : undefined,
+  createdAt: data.created_at ?? undefined,
+  quotedAt: data.quoted_at ?? undefined,
 });
 
 const mapSupplierFromDB = (data: any): Supplier => ({
@@ -567,6 +569,13 @@ export const updateProduct = async (id: string, product: Partial<Product>): Prom
     const { data, error } = await supabase.from('products').update(updates).eq('id', id).select().single();
     if (error) throw error;
     return mapProductFromDB(data);
+};
+/** 견적서를 만든 제품에 오늘 시각을 남긴다 */
+export const markProductsQuoted = async (ids: string[]): Promise<string> => {
+    const quotedAt = new Date().toISOString();
+    const { error } = await supabase.from('products').update({ quoted_at: quotedAt }).in('id', ids);
+    if (error) throw error;
+    return quotedAt;
 };
 /** 거래명세서 검수에서 고친 제품 구성만 저장한다 (빈 배열이면 지움) */
 export const saveVendorParts = async (id: string, parts: { item: string; count: number }[]) => {

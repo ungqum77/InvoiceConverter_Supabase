@@ -1,9 +1,9 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
-import { Plus, Trash2, Search, Save, X, FileSpreadsheet, Upload, Settings2, Building2, Tag, CheckSquare, Pencil, Lock, Zap, UserCog, LogOut, AlertOctagon, Calendar, History, Clock, Download, ArrowUpCircle, CreditCard, Award, Youtube, AlertTriangle, RefreshCw, ExternalLink, Sparkles, ChevronRight, FileUp, Check, ArrowDownCircle, DollarSign, PackageCheck, Layers, Wand2 } from 'lucide-react';
+import { Plus, Trash2, Search, Save, X, FileSpreadsheet, Upload, Settings2, Building2, Tag, CheckSquare, Pencil, Lock, Zap, UserCog, LogOut, AlertOctagon, Calendar, History, Clock, Download, ArrowUpCircle, CreditCard, Award, Youtube, AlertTriangle, RefreshCw, ExternalLink, Sparkles, ChevronRight, FileUp, Check, ArrowDownCircle, DollarSign, PackageCheck, Layers, Wand2, ArrowUp } from 'lucide-react';
 import { Product, InvoiceTemplate, UserProfile, ActivityLog, Tier, Supplier, VatType, ProductGroup } from '../types';
-import { fetchProducts, createProduct, updateProduct, deleteProduct, fetchTemplates, createTemplate, deleteTemplate, updateTemplate, getUserProfile, getUsageStats, createProductsBulk, fetchActivityLogs, fetchAppSettings, AppSettings, trackEvent, fetchSuppliers, createSupplier, updateSupplier, deleteSupplier, migrateSuppliersFromProducts, getSchemaSupport, resetSchemaCache, SchemaSupport, NO_SCHEMA_SUPPORT, fetchProductGroups, createProductGroup, updateProductGroup, deleteProductGroup, applyGroupToProducts } from '../services/dbService';
+import { fetchProducts, createProduct, updateProduct, deleteProduct, fetchTemplates, createTemplate, deleteTemplate, updateTemplate, getUserProfile, getUsageStats, createProductsBulk, fetchActivityLogs, fetchAppSettings, AppSettings, trackEvent, fetchSuppliers, createSupplier, updateSupplier, deleteSupplier, migrateSuppliersFromProducts, getSchemaSupport, resetSchemaCache, SchemaSupport, NO_SCHEMA_SUPPORT, fetchProductGroups, createProductGroup, updateProductGroup, deleteProductGroup, applyGroupToProducts, markProductsQuoted } from '../services/dbService';
 import { calcProfit } from '../services/calc';
 import { supabase } from '../services/supabase';
 import { Button } from '../components/Button';
@@ -71,6 +71,9 @@ export const ProductManagement: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [quoteIds, setQuoteIds] = useState<Set<string>>(new Set()); // 견적서에 넣을 제품
+  const [sortNewest, setSortNewest] = useState(true);                 // 등록일 최신순
+  const [fromDate, setFromDate] = useState('');                       // 이 날짜 이후 등록한 제품만
+  const [quoteFilter, setQuoteFilter] = useState<'all' | 'none' | 'done'>('all');
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   
   // Product Fields
@@ -501,13 +504,26 @@ export const ProductManagement: React.FC = () => {
         const bytes = await fillQuote(await res.arrayBuffer(), picked, t.lastRow, today);
         downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), quoteFileName(project, today));
       }
+      const quotedAt = await markProductsQuoted(picked.map(p => p.id))
+        .catch(() => { alert('견적서는 받았지만 "견적서 만듬" 표시를 저장하지 못했습니다.\n(DB에 quoted_at 칸이 있는지 확인하세요)'); return undefined; });
+      if (quotedAt) {
+        setProducts(prev => prev.map(p => quoteIds.has(p.id) ? { ...p, quotedAt } : p));
+        setQuoteIds(new Set());
+      }
     } catch (e: any) {
       alert(e?.message || String(e));
     }
   };
 
   const bundleCount = products.filter(p => p.bundleShipping).length;
-  const filteredProducts = products.filter(p => p.sku.toLowerCase().includes(searchTerm.toLowerCase()) || p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.supplierName.toLowerCase().includes(searchTerm.toLowerCase()));
+  const fromTime = fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : 0;
+  const matched = products.filter(p =>
+    (p.sku.toLowerCase().includes(searchTerm.toLowerCase()) || p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.supplierName.toLowerCase().includes(searchTerm.toLowerCase()))
+    && (!fromTime || (p.createdAt != null && new Date(p.createdAt).getTime() >= fromTime))
+    && (quoteFilter === 'all' || (quoteFilter === 'done') === !!p.quotedAt));
+  // 서버가 등록일 오래된 순으로 준다 (fetchProducts)
+  const filteredProducts = sortNewest ? matched.reverse() : matched;
+  const shortDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit' }) : '';
   const currentTier = profile?.tier || { id: 'free', name: '무료 회원', max_products: 2, max_templates: 1 };
   
   const statsBar = (current: number, max: number, label: string) => (
@@ -828,6 +844,27 @@ export const ProductManagement: React.FC = () => {
                     <Search className="text-slate-400" size={18} />
                     <input type="text" placeholder="SKU 또는 제품명 검색..." className="bg-transparent border-none focus:ring-0 w-full text-sm outline-none" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
                   </div>
+                  <div className="px-4 py-2.5 border-b border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
+                    <label className="flex items-center gap-1.5">정렬
+                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={sortNewest ? 'new' : 'old'} onChange={e => setSortNewest(e.target.value === 'new')}>
+                        <option value="new">등록일 최신순</option>
+                        <option value="old">등록일 오래된순</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1.5">등록일
+                      <input type="date" className="rounded border border-slate-200 px-2 py-1 bg-white" value={fromDate} onChange={e => setFromDate(e.target.value)} />
+                      이후
+                      {fromDate && <button type="button" className="text-slate-400 hover:text-slate-600" onClick={() => setFromDate('')} aria-label="등록일 조건 지우기"><X size={14} /></button>}
+                    </label>
+                    <label className="flex items-center gap-1.5">견적서
+                      <select className="rounded border border-slate-200 px-2 py-1 bg-white" value={quoteFilter} onChange={e => setQuoteFilter(e.target.value as 'all' | 'none' | 'done')}>
+                        <option value="all">전체</option>
+                        <option value="none">아직 안 만든 것</option>
+                        <option value="done">만든 것</option>
+                      </select>
+                    </label>
+                    <span className="ml-auto text-slate-400">{filteredProducts.length}개</span>
+                  </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-50 border-b text-slate-500 font-bold uppercase tracking-wider">
@@ -849,9 +886,16 @@ export const ProductManagement: React.FC = () => {
                               <td className="pl-4 py-4">
                                 <input type="checkbox" aria-label={`${p.name} 견적서에 넣기`} checked={quoteIds.has(p.id)} onChange={() => toggleQuote(p.id)} />
                               </td>
-                              <td className="px-6 py-4 font-mono">{p.sku}</td>
+                              <td className="px-6 py-4 font-mono">
+                                {p.sku}
+                                {p.createdAt && <div className="text-[10px] text-slate-400 font-sans">{shortDate(p.createdAt)} 등록</div>}
+                              </td>
                               <td className="px-6 py-4 font-medium">
                                 {p.name}
+                                {p.quotedAt && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold align-middle"
+                                    title="이 날짜에 키토·다온 견적서를 만들었습니다">견적서 만듬 {shortDate(p.quotedAt)}</span>
+                                )}
                                 {p.bundleShipping && (
                                   <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 text-[10px] font-bold align-middle"
                                     title="같은 수취인·전화번호·주소면 송장 한 장으로 묶습니다">묶음</span>
@@ -883,6 +927,20 @@ export const ProductManagement: React.FC = () => {
                   </div>
                 </div>
                 <YouTubeEmbed url={appSettings.youtube_tutorial_product} title="제품 등록 가이드" />
+                {/* 오른쪽 아래 떠 있는 메뉴: 긴 목록 중간에서도 견적서 만들기·맨 위로 */}
+                <div className="fixed right-4 bottom-6 z-40 flex flex-col items-end gap-2">
+                  {quoteIds.size > 0 && (
+                    <div className="bg-white rounded-xl shadow-lg border border-slate-200 p-3 flex flex-col gap-2 w-44">
+                      <div className="text-xs text-slate-600"><b className="text-slate-900">{quoteIds.size}개</b> 선택</div>
+                      <Button size="sm" onClick={handleMakeQuotes} icon={<FileSpreadsheet size={16} />}>견적서 만들기</Button>
+                      <button type="button" className="text-[11px] text-slate-400 hover:text-slate-600" onClick={() => setQuoteIds(new Set())}>선택 해제</button>
+                    </div>
+                  )}
+                  <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                    className="w-11 h-11 rounded-full bg-slate-800 text-white shadow-lg flex items-center justify-center hover:bg-slate-700" aria-label="맨 위로" title="맨 위로">
+                    <ArrowUp size={20} />
+                  </button>
+                </div>
               </>
             )}
 
