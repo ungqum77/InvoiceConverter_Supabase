@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { parseInvoiceLines, parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, similarity, normName, UNKNOWN_SUPPLIER } from './invoiceSplit.ts';
+import { parseInvoiceLines, parseUpload, modelOf, buildNameIndex, groupBySupplier, splitWorkbook, similarity, normName, UNKNOWN_SUPPLIER } from './invoiceSplit.ts';
 
 const rows = [
   ['㈜미성상회 · 18회차 · [면세]'],
@@ -72,4 +72,18 @@ assert.deepEqual(ts.lines.map(l => [l.sheet, l.sku, l.qty, l.unit, l.supply, l.t
 const coop = [{ ...P('SUP-9', 'TV', '창원시축산농협'), category: '가전제품' }, { ...P('SUP-8', '한우', '창원시축산농협'), category: '축산,정육' }, { ...P('SUP-7', '냉동고', '창원시축산농협'), coopGroup: '가전제품' }];
 const cg = groupBySupplier(coop.map(p => ({ sheet: '과세', name: p.name, spec: '', qty: 1, unit: 1, supply: 1, tax: 0 })), l => coop.find(p => p.name === l.name));
 assert.deepEqual(cg.map(g => [g.supplier, g.lines.length]), [['창원시축산농협_가전제품', 2], ['창원시축산농협_그외', 1]]);
+// 모델 번호: 추가 제품명 먼저, 용량 표기는 빼고, 한글 뒤에 붙은 것도 떼어 냄
+assert.equal(modelOf('LG 디오스 김치톡톡 327L  Z330MEEF21.AKOR', 'x'), 'Z330MEEF21.AKOR');
+assert.equal(modelOf('쿠쿠 3.5L 초음파가습기-CH-G0320FW'), 'CH-G0320FW');
+assert.equal(modelOf('', '전기주전자 HD-9351 (1.7L)'), 'HD-9351');
+assert.equal(modelOf('[애플] 아이패드 에어 M4 11 256GB'), '');
+// 가전제품이 있는 시트만 품목과 규격 사이에 모델 칸, 그 밖 줄은 빈칸
+const tv = { ...P('SUP-9', 'TV', '내서농협'), category: '가전제품', additionalName: 'LG 85 TV 85QNED82BKA.AKR' };
+const mg = groupBySupplier([{ sheet: '과세', name: 'TV', spec: '85인치', qty: 1, unit: 1, supply: 1, tax: 0 }, { sheet: '과세', name: '한우', spec: '', qty: 1, unit: 1, supply: 1, tax: 0 }],
+  l => (l.name === 'TV' ? tv : P('SUP-8', '한우', '온유푸드')));
+const mw = XLSX.read(splitWorkbook(mg, 't'), { type: 'array' });
+const tvRows = XLSX.utils.sheet_to_json<unknown[]>(mw.Sheets['내서농협'], { header: 1 });
+assert.deepEqual(tvRows[1].slice(0, 4), ['구분', '품목', '모델', '규격']);
+assert.deepEqual(tvRows[2].slice(1, 4), ['TV', '85QNED82BKA.AKR', '85인치']);
+assert.equal(XLSX.utils.sheet_to_json<unknown[]>(mw.Sheets['온유푸드'], { header: 1 })[1][2], '규격');
 console.log('invoiceSplit ok');

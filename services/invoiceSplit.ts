@@ -3,7 +3,7 @@ import type { Product, SalesRecord } from '../types';
 import { classifyProject } from './project.ts';
 import type { Project } from './project.ts';
 import { taxSummaryLines } from './hometax/fromRecords.ts';
-import { isCoopAppliance, COOP_SUPPLIER, APPLIANCE } from './report.ts';
+import { isCoopAppliance, coopGroupOf, COOP_SUPPLIER, APPLIANCE } from './report.ts';
 
 /**
  * 세금계산서 입력용 엑셀(시트 과세·면세, 머리글 품목·규격·수량·단가·공급가액·세액)을
@@ -109,7 +109,24 @@ export const similarity = (a: string, b: string) => {
 export const UNKNOWN_SUPPLIER = '발주처 모름';
 
 /** cost = 업체 지불 단가(제품 매입가). 0·없음은 모름(undefined) — 0원으로 더하지 않는다 */
-export interface SplitGroup { supplier: string; lines: (InvoiceLine & { sku: string; cost?: number })[] }
+/**
+ * 모델 번호: 따로 저장한 칸이 없어 추가 제품명 → 제품명 → 파일 품목명 순으로 글자에서 뽑는다.
+ * 영문+숫자가 섞인 5글자 이상 덩어리 (1.7L·256GB 같은 용량은 뺌). "가습기-CH-G0320FW" 처럼 한글 뒤에 붙은 것도 떼어 낸다.
+ * shortcut: 글자 규칙이라 "SI 707PU" 는 707PU 만 잡힌다. 틀리는 게 많아지면 제품에 모델 번호 칸을 만든다.
+ */
+const UNIT = /^\d+(\.\d+)?(L|ML|W|KW|GB|TB|KG|G|CM|MM|PA|V|HZ)$/i;
+export const modelOf = (...texts: (string | undefined)[]) => {
+  for (const t of texts) {
+    const found = String(t ?? '').split(/[\s()[\],]+/)
+      .map(w => w.replace(/^[^\x00-\x7F]+-?/, '').replace(/^-+|-+$/g, ''))
+      .filter(w => w.length >= 5 && /[A-Za-z]/.test(w) && /\d/.test(w) && !/[^\x00-\x7F]/.test(w) && !UNIT.test(w));
+    if (found.length) return [...new Set(found)].join(' ');
+  }
+  return '';
+};
+
+/** model 은 가전제품 줄에만 (그 밖은 undefined) */
+export interface SplitGroup { supplier: string; lines: (InvoiceLine & { sku: string; cost?: number; model?: string })[] }
 
 export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Product | undefined): SplitGroup[] => {
   const m = new Map<string, SplitGroup>();
@@ -119,7 +136,8 @@ export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => 
     // 축협은 발주서처럼 가전제품과 그 밖을 따로 낸다
     const supplier = name === COOP_SUPPLIER ? `${COOP_SUPPLIER}_${isCoopAppliance(p!) ? APPLIANCE : '그외'}` : name;
     if (!m.has(supplier)) m.set(supplier, { supplier, lines: [] });
-    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '', cost: p?.purchaseCost || undefined });
+    const model = p && coopGroupOf(p) === APPLIANCE ? modelOf(p.additionalName, p.name, l.name) : undefined;
+    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '', cost: p?.purchaseCost || undefined, model });
   }
   return [...m.values()].sort((a, b) => (a.supplier === UNKNOWN_SUPPLIER ? 1 : b.supplier === UNKNOWN_SUPPLIER ? -1 : a.supplier.localeCompare(b.supplier, 'ko')));
 };
@@ -148,11 +166,14 @@ export const splitWorkbook = (groups: SplitGroup[], title: string) => {
   ws['!cols'] = [{ wch: 24 }, { wch: 8 }, { wch: 8 }, { wch: 22 }, { wch: 14 }, { wch: 12 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(wb, ws, '요약');
   for (const g of groups) {
-    const aoa: unknown[][] = [[`${g.supplier} · ${title}`], ['구분', '품목', '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액', '합계']];
-    g.lines.forEach(l => aoa.push([l.sheet, l.name, l.spec, l.sku, l.qty, l.cost ?? '', l.cost === undefined ? '' : l.cost * l.qty, l.unit, l.supply, l.tax, l.supply + l.tax]));
-    aoa.push(['합계', '', '', '', sum(g.lines, 'qty'), '', payCell(g.lines), '', sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]);
+    // 가전제품이 있는 시트만 품목과 규격 사이에 모델 칸
+    const hasModel = g.lines.some(l => l.model !== undefined);
+    const mid = (model: unknown) => (hasModel ? [model] : []);
+    const aoa: unknown[][] = [[`${g.supplier} · ${title}`], ['구분', '품목', ...mid('모델'), '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액', '합계']];
+    g.lines.forEach(l => aoa.push([l.sheet, l.name, ...mid(l.model ?? ''), l.spec, l.sku, l.qty, l.cost ?? '', l.cost === undefined ? '' : l.cost * l.qty, l.unit, l.supply, l.tax, l.supply + l.tax]));
+    aoa.push(['합계', '', ...mid(''), '', '', sum(g.lines, 'qty'), '', payCell(g.lines), '', sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]);
     const s = XLSX.utils.aoa_to_sheet(aoa);
-    s['!cols'] = [{ wch: 6 }, { wch: 48 }, { wch: 18 }, { wch: 16 }, { wch: 7 }, { wch: 13 }, { wch: 22 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 13 }];
+    s['!cols'] = [{ wch: 6 }, { wch: 48 }, ...mid({ wch: 20 }), { wch: 18 }, { wch: 16 }, { wch: 7 }, { wch: 13 }, { wch: 22 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 13 }];
     XLSX.utils.book_append_sheet(wb, s, sheetName(g.supplier, used));
   }
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;

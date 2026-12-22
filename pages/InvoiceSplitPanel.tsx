@@ -116,11 +116,11 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
                 <span className="font-normal text-slate-500">품목 {g.lines.length}개 · 수량 {won(sum(g.lines, 'qty'))}개 · <b className="text-slate-900">매입 {won(paySum(g.lines).pay)}원</b>{paySum(g.lines).missing ? <span className="text-amber-700"> (매입가 없음 {paySum(g.lines).missing}줄)</span> : null} · 계산서 합계 {won(sum(g.lines, 'supply') + sum(g.lines, 'tax'))}원</span>
               </div>
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-500"><tr>{['구분', '품목', '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                <thead className="bg-slate-50 text-slate-500"><tr>{['구분', '품목', ...(g.lines.some(l => l.model !== undefined) ? ['모델'] : []), '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {g.lines.map((l, i) => (
                     <tr key={i}>
-                      <td className={`${td} whitespace-nowrap`}>{l.sheet}</td><td className={`${td} break-keep`}>{l.name}</td><td className={`${td} break-keep`}>{l.spec}</td>
+                      <td className={`${td} whitespace-nowrap`}>{l.sheet}</td><td className={`${td} break-keep`}>{l.name}</td>{g.lines.some(x => x.model !== undefined) && <td className={`${td} font-mono whitespace-nowrap`}>{l.model}</td>}<td className={`${td} break-keep`}>{l.spec}</td>
                       <td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td>
                       <td className={num}>{won(l.qty)}</td>
                       <td className={`${num} ${l.cost === undefined ? 'bg-amber-50' : ''}`}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{l.cost === undefined ? '' : won(l.cost * l.qty)}</td>
