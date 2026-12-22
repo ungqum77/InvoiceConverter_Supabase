@@ -5,7 +5,7 @@ import { Button } from '../components/Button';
 import { Product, SalesRecord } from '../types';
 import { fetchProducts } from '../services/dbService';
 import { PROJECT_LABEL, Project, summarizeProjects } from '../services/project';
-import { parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, similarity, InvoiceLine, UNKNOWN_SUPPLIER } from '../services/invoiceSplit';
+import { parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, paySum, similarity, InvoiceLine, UNKNOWN_SUPPLIER } from '../services/invoiceSplit';
 
 /**
  * 세금계산서 입력용 엑셀 또는 판매갯수 엑셀(SKU 있음)을 올리면 발주처별 시트로 나눠 내려받는다.
@@ -113,16 +113,18 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
             <div key={g.supplier} className={`bg-white rounded-xl border overflow-x-auto ${g.supplier === UNKNOWN_SUPPLIER ? 'border-amber-300' : 'border-slate-200'}`}>
               <div className="px-3 py-2 font-bold text-sm flex flex-wrap gap-x-3">
                 <span>{g.supplier}</span>
-                <span className="font-normal text-slate-500">품목 {g.lines.length}개 · 수량 {won(sum(g.lines, 'qty'))}개 · 합계 {won(sum(g.lines, 'supply') + sum(g.lines, 'tax'))}원</span>
+                <span className="font-normal text-slate-500">품목 {g.lines.length}개 · 수량 {won(sum(g.lines, 'qty'))}개 · <b className="text-slate-900">매입 {won(paySum(g.lines).pay)}원</b>{paySum(g.lines).missing ? <span className="text-amber-700"> (매입가 없음 {paySum(g.lines).missing}줄)</span> : null} · 계산서 합계 {won(sum(g.lines, 'supply') + sum(g.lines, 'tax'))}원</span>
               </div>
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-500"><tr>{['구분', '품목', '규격', 'SKU', '수량', '공급가액', '세액'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
+                <thead className="bg-slate-50 text-slate-500"><tr>{['구분', '품목', '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액'].map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {g.lines.map((l, i) => (
                     <tr key={i}>
                       <td className={`${td} whitespace-nowrap`}>{l.sheet}</td><td className={`${td} break-keep`}>{l.name}</td><td className={`${td} break-keep`}>{l.spec}</td>
                       <td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td>
-                      <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.supply)}</td><td className={num}>{won(l.tax)}</td>
+                      <td className={num}>{won(l.qty)}</td>
+                      <td className={`${num} ${l.cost === undefined ? 'bg-amber-50' : ''}`}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{l.cost === undefined ? '' : won(l.cost * l.qty)}</td>
+                      <td className={num}>{won(l.unit)}</td><td className={num}>{won(l.supply)}</td><td className={num}>{won(l.tax)}</td>
                     </tr>
                   ))}
                 </tbody>

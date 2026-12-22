@@ -16,9 +16,9 @@ assert.equal(lines[0].qty, 295);
 
 const P = (sku: string, name: string, supplierName: string) => ({ id: sku, sku, name, supplierName, templateId: '' });
 const products = [
-  P('SUP-0001-P0077', '무항생제 1등급 특란 40알 오메가3', '희만농장(달걀)'),
+  { ...P('SUP-0001-P0077', '무항생제 1등급 특란 40알 오메가3', '희만농장(달걀)'), purchaseCost: 30000 },
   P('P280-DEFAULT', '무항생제 1등급 특란 40알 오메가3', '다른농장'),
-  P('SUP-0001-P0125', '한돈  삼겹살 1kg 국내산', '새나라육가공'),
+  { ...P('SUP-0001-P0125', '한돈  삼겹살 1kg 국내산', '새나라육가공'), purchaseCost: 45000 },
 ];
 const rec = (sku: string, name: string) => ({ product_sku: sku, product_name: name }) as any;
 // 계란: 키토는 키토 SKU, 다온은 다온 SKU 로 찾아야 한다
@@ -38,7 +38,12 @@ assert.deepEqual(groups.map(g => g.supplier), ['새나라육가공', '희만농�
 const wb = XLSX.read(splitWorkbook(groups, '키토 18회차'), { type: 'array' });
 assert.deepEqual(wb.SheetNames, ['요약', '새나라육가공', '희만농장(달걀)', UNKNOWN_SUPPLIER]);
 const sum = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['요약'], { header: 1 });
-assert.deepEqual(sum.at(-1), ['합계', 3, 333, 11868000, 0, 11868000]);
+// 지불 금액 = 매입가 × 수량. 매입가 모르는 줄은 0원으로 더하지 않고 표시한다
+assert.deepEqual(sum.at(-1), ['합계', 3, 333, '10470000 (매입가 없음 1줄)', 11868000, 0, 11868000]);
+const egg = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['희만농장(달걀)'], { header: 1 });
+assert.deepEqual(egg[1].slice(4, 8), ['수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)']);
+assert.deepEqual(egg[2].slice(4, 7), [295, 30000, 8850000]);
+assert.equal(egg.at(-1)![6], 8850000);
 
 assert.ok(similarity('참굴비 20미 가정용 특대 1.8kg 이상', '참굴비 20미 가정용 왕특대 1.8kg 이상') > similarity('참굴비 20미 가정용 특대 1.8kg 이상', '코카콜라 245ml x 30 일반'));
 // 판매갯수 파일: '전체' 시트만 읽고(카테고리 시트 중복 제외), 과세는 공급가 ÷ 1.1 반올림 단가

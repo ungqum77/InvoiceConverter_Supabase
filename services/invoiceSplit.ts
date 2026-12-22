@@ -108,7 +108,8 @@ export const similarity = (a: string, b: string) => {
 
 export const UNKNOWN_SUPPLIER = '발주처 모름';
 
-export interface SplitGroup { supplier: string; lines: (InvoiceLine & { sku: string })[] }
+/** cost = 업체 지불 단가(제품 매입가). 0·없음은 모름(undefined) — 0원으로 더하지 않는다 */
+export interface SplitGroup { supplier: string; lines: (InvoiceLine & { sku: string; cost?: number })[] }
 
 export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Product | undefined): SplitGroup[] => {
   const m = new Map<string, SplitGroup>();
@@ -118,7 +119,7 @@ export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => 
     // 축협은 발주서처럼 가전제품과 그 밖을 따로 낸다
     const supplier = name === COOP_SUPPLIER ? `${COOP_SUPPLIER}_${isCoopAppliance(p!) ? APPLIANCE : '그외'}` : name;
     if (!m.has(supplier)) m.set(supplier, { supplier, lines: [] });
-    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '' });
+    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '', cost: p?.purchaseCost || undefined });
   }
   return [...m.values()].sort((a, b) => (a.supplier === UNKNOWN_SUPPLIER ? 1 : b.supplier === UNKNOWN_SUPPLIER ? -1 : a.supplier.localeCompare(b.supplier, 'ko')));
 };
@@ -132,23 +133,26 @@ const sheetName = (s: string, used: Set<string>) => {
 };
 
 const sum = (ls: InvoiceLine[], k: 'qty' | 'supply' | 'tax') => ls.reduce((s, l) => s + l[k], 0);
+/** 지불 금액 합계. 매입가 모르는 줄이 있으면 '확인 필요'를 붙인다 */
+export const paySum = (ls: SplitGroup['lines']) => ({ pay: ls.reduce((s, l) => s + (l.cost ?? 0) * l.qty, 0), missing: ls.filter(l => l.cost === undefined).length });
+const payCell = (ls: SplitGroup['lines']) => { const { pay, missing } = paySum(ls); return missing ? `${pay} (매입가 없음 ${missing}줄)` : pay; };
 
 export const splitWorkbook = (groups: SplitGroup[], title: string) => {
   const wb = XLSX.utils.book_new();
   const used = new Set<string>(['요약']);
-  const summary: unknown[][] = [[title], ['발주처', '품목 수', '수량', '공급가액', '세액', '합계']];
-  groups.forEach(g => summary.push([g.supplier, g.lines.length, sum(g.lines, 'qty'), sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]));
+  const summary: unknown[][] = [[title], ['발주처', '품목 수', '수량', '매입 금액', '공급가액', '세액', '합계']];
+  groups.forEach(g => summary.push([g.supplier, g.lines.length, sum(g.lines, 'qty'), payCell(g.lines), sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]));
   const all = groups.flatMap(g => g.lines);
-  summary.push(['합계', all.length, sum(all, 'qty'), sum(all, 'supply'), sum(all, 'tax'), sum(all, 'supply') + sum(all, 'tax')]);
+  summary.push(['합계', all.length, sum(all, 'qty'), payCell(all), sum(all, 'supply'), sum(all, 'tax'), sum(all, 'supply') + sum(all, 'tax')]);
   const ws = XLSX.utils.aoa_to_sheet(summary);
-  ws['!cols'] = [{ wch: 24 }, { wch: 8 }, { wch: 8 }, { wch: 14 }, { wch: 12 }, { wch: 14 }];
+  ws['!cols'] = [{ wch: 24 }, { wch: 8 }, { wch: 8 }, { wch: 22 }, { wch: 14 }, { wch: 12 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(wb, ws, '요약');
   for (const g of groups) {
-    const aoa: unknown[][] = [[`${g.supplier} · ${title}`], ['구분', '품목', '규격', 'SKU', '수량', '단가', '공급가액', '세액', '합계']];
-    g.lines.forEach(l => aoa.push([l.sheet, l.name, l.spec, l.sku, l.qty, l.unit, l.supply, l.tax, l.supply + l.tax]));
-    aoa.push(['합계', '', '', '', sum(g.lines, 'qty'), '', sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]);
+    const aoa: unknown[][] = [[`${g.supplier} · ${title}`], ['구분', '품목', '규격', 'SKU', '수량', '매입 단가(업체→나)', '매입 금액', '계산서 단가(플랫폼→나)', '공급가액', '세액', '합계']];
+    g.lines.forEach(l => aoa.push([l.sheet, l.name, l.spec, l.sku, l.qty, l.cost ?? '', l.cost === undefined ? '' : l.cost * l.qty, l.unit, l.supply, l.tax, l.supply + l.tax]));
+    aoa.push(['합계', '', '', '', sum(g.lines, 'qty'), '', payCell(g.lines), '', sum(g.lines, 'supply'), sum(g.lines, 'tax'), sum(g.lines, 'supply') + sum(g.lines, 'tax')]);
     const s = XLSX.utils.aoa_to_sheet(aoa);
-    s['!cols'] = [{ wch: 6 }, { wch: 48 }, { wch: 18 }, { wch: 16 }, { wch: 7 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 13 }];
+    s['!cols'] = [{ wch: 6 }, { wch: 48 }, { wch: 18 }, { wch: 16 }, { wch: 7 }, { wch: 13 }, { wch: 22 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 13 }];
     XLSX.utils.book_append_sheet(wb, s, sheetName(g.supplier, used));
   }
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
