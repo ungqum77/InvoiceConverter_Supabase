@@ -54,4 +54,17 @@ assert.equal(up.lines.length, 2);
 assert.deepEqual(up.lines[0], { sheet: '과세', sku: 'SUP-0001-P0161', name: '[국일] 전기요', spec: '더블', qty: 5, unit: 154545, supply: 772725, tax: 77275 });
 assert.equal(up.lines[1].spec, '손질 / 1.2kg');
 assert.equal(parseUpload([{ name: '면세', rows }]).kind, '세금계산서');
+// 세금계산서집계: 카테고리별 시트는 건너뛰고, 과세/면세는 '세금' 칸, 금액은 파일 값 그대로
+const th = ['카테고리', '제품코드', '제품명', '세금', '수량', '단가', '판매금액(P)', '공급가액', '세액', '세금계산서 금액'];
+const ts = parseUpload([
+  { name: '카테고리별', rows: [['제목'], ['카테고리', '제품 수', '수량']] },
+  { name: '과세', rows: [['제목'], th, ['가전', 'SUP-0001-P0063', '쿠쿠 글라스 에어플라이어', '과세', 2, 165000, 2200000, 300000, 30000, 330000], ['합계', '', '', '', 2, '', 0, 300000, 30000, 330000]] },
+  { name: '면세', rows: [['제목'], th, ['수산', 'SUP-0001-P0004', '건어물 선물세트 C', '면세', 2, 51000, 660000, 102000, 0, 102000]] },
+]);
+assert.equal(ts.kind, '세금계산서집계');
+assert.deepEqual(ts.lines.map(l => [l.sheet, l.sku, l.qty, l.unit, l.supply, l.tax]), [['면세', 'SUP-0001-P0004', 2, 51000, 102000, 0], ['과세', 'SUP-0001-P0063', 2, 150000, 300000, 30000]]);
+// 축협: 가전제품(품목군 또는 K2 카테고리)과 그 밖을 다른 시트로
+const coop = [{ ...P('SUP-9', 'TV', '창원시축산농협'), category: '가전제품' }, { ...P('SUP-8', '한우', '창원시축산농협'), category: '축산,정육' }, { ...P('SUP-7', '냉동고', '창원시축산농협'), coopGroup: '가전제품' }];
+const cg = groupBySupplier(coop.map(p => ({ sheet: '과세', name: p.name, spec: '', qty: 1, unit: 1, supply: 1, tax: 0 })), l => coop.find(p => p.name === l.name));
+assert.deepEqual(cg.map(g => [g.supplier, g.lines.length]), [['창원시축산농협_가전제품', 2], ['창원시축산농협_그외', 1]]);
 console.log('invoiceSplit ok');

@@ -2,6 +2,8 @@ import * as XLSX from 'xlsx';
 import type { Product, SalesRecord } from '../types';
 import { classifyProject } from './project.ts';
 import type { Project } from './project.ts';
+import { taxSummaryLines } from './hometax/fromRecords.ts';
+import { isCoopAppliance, COOP_SUPPLIER, APPLIANCE } from './report.ts';
 
 /**
  * 세금계산서 입력용 엑셀(시트 과세·면세, 머리글 품목·규격·수량·단가·공급가액·세액)을
@@ -57,8 +59,20 @@ export const parseSalesCountLines = (sheets: { name: string; rows: unknown[][] }
   return out;
 };
 
-/** 올린 파일이 판매갯수면 그것으로, 아니면 세금계산서 입력용으로 읽는다 */
+/**
+ * 올린 파일 종류를 머리글로 알아본다: 세금계산서집계(제품코드·세금·공급가액·세액, 홈택스 탭과 같은 읽기)
+ * → 판매갯수(SKU·총 판매갯수) → 세금계산서 입력용(품목·수량, SKU 없음).
+ * 세금계산서집계는 과세/면세를 '세금' 칸으로 나누고 금액은 파일 값 그대로, 단가 = 공급가액 ÷ 수량.
+ */
 export const parseUpload = (sheets: { name: string; rows: unknown[][] }[]) => {
+  const summary = taxSummaryLines(sheets.map(s => s.rows));
+  if (summary.length) return {
+    kind: '세금계산서집계' as const,
+    lines: summary.map((l): InvoiceLine => ({
+      sheet: l.kind === 'exempt' ? '면세' : l.kind === 'taxable' ? '과세' : '모름', sku: l.sku.trim().toUpperCase(), name: normName(l.name), spec: '',
+      qty: l.qty, unit: l.qty ? Math.round(l.supply / l.qty) : 0, supply: l.supply, tax: l.tax,
+    })),
+  };
   const counts = parseSalesCountLines(sheets);
   return counts.length ? { kind: '판매갯수' as const, lines: counts } : { kind: '세금계산서' as const, lines: parseInvoiceLines(sheets) };
 };
@@ -100,7 +114,9 @@ export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => 
   const m = new Map<string, SplitGroup>();
   for (const l of lines) {
     const p = pick(l);
-    const supplier = p ? (normName(p.supplierName) || '발주처 없음') : UNKNOWN_SUPPLIER;
+    const name = p ? (normName(p.supplierName) || '발주처 없음') : UNKNOWN_SUPPLIER;
+    // 축협은 발주서처럼 가전제품과 그 밖을 따로 낸다
+    const supplier = name === COOP_SUPPLIER ? `${COOP_SUPPLIER}_${isCoopAppliance(p!) ? APPLIANCE : '그외'}` : name;
     if (!m.has(supplier)) m.set(supplier, { supplier, lines: [] });
     m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '' });
   }
