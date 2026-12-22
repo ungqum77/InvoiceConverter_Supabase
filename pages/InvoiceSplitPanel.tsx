@@ -4,11 +4,11 @@ import * as XLSX from 'xlsx';
 import { Button } from '../components/Button';
 import { Product, SalesRecord } from '../types';
 import { fetchProducts } from '../services/dbService';
-import { PROJECT_LABEL, Project } from '../services/project';
-import { parseInvoiceLines, buildNameIndex, groupBySupplier, splitWorkbook, similarity, InvoiceLine, UNKNOWN_SUPPLIER } from '../services/invoiceSplit';
+import { PROJECT_LABEL, Project, summarizeProjects } from '../services/project';
+import { parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, similarity, InvoiceLine, UNKNOWN_SUPPLIER } from '../services/invoiceSplit';
 
 /**
- * 세금계산서 입력용 엑셀을 올리면 발주처별 시트로 나눠 내려받는다.
+ * 세금계산서 입력용 엑셀 또는 판매갯수 엑셀(SKU 있음)을 올리면 발주처별 시트로 나눠 내려받는다.
  * 이름으로 못 찾은 품목은 직접 고르고, 고른 짝은 이 브라우저에 기억한다.
  */
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -18,7 +18,7 @@ const loadMemo = (p: Project): Record<string, string> => { try { return JSON.par
 export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL' | Project }> = ({ records, project: pageProject }) => {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [project, setProject] = useState<Project | ''>(pageProject === 'ALL' ? '' : pageProject);
-  const [file, setFile] = useState<{ name: string; lines: InvoiceLine[] } | null>(null);
+  const [file, setFile] = useState<{ name: string; kind: string; lines: InvoiceLine[] } | null>(null);
   const [manual, setManual] = useState<Record<string, string>>({});
 
   useEffect(() => { fetchProducts().then(setProducts).catch(e => { alert('제품 목록을 못 읽었습니다: ' + e.message); setProducts([]); }); }, []);
@@ -27,16 +27,18 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
   const load = async (f: File | undefined) => {
     if (!f) return;
     const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-    const lines = parseInvoiceLines(wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '' }) })));
-    if (!lines.length) { alert('품목·수량 머리글이 있는 시트를 찾지 못했습니다.'); return; }
-    setFile({ name: f.name, lines });
+    const { kind, lines } = parseUpload(wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '' }) })));
+    if (!lines.length) { alert('세금계산서(품목·수량) 또는 판매갯수(SKU·총 판매갯수) 머리글이 있는 시트를 찾지 못했습니다.'); return; }
+    const skus = summarizeProjects(lines.filter(l => l.sku).map(l => l.sku));
+    if (skus.project !== 'UNKNOWN' && skus.project !== project) { alert(`이 파일의 SKU 는 ${PROJECT_LABEL[skus.project]} 것입니다. 위에서 ${PROJECT_LABEL[skus.project]}를 고르고 다시 올리세요.`); return; }
+    setFile({ name: f.name, kind, lines });
   };
 
   const idx = useMemo(() => (products && project ? buildNameIndex(products, records, project) : null), [products, records, project]);
   const pick = (l: InvoiceLine) => {
     if (!idx) return undefined;
     const m = manual[l.name];
-    return (m ? idx.bySku.get(m) : undefined) ?? idx.index.get(l.name) ?? undefined;
+    return (m ? idx.bySku.get(m) : undefined) ?? (l.sku ? idx.bySku.get(l.sku) : undefined) ?? idx.index.get(l.name) ?? undefined;
   };
   const groups = useMemo(() => (file && idx ? groupBySupplier(file.lines, pick) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,9 +76,9 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
           <button key={p} onClick={() => setProject(p)}
             className={`px-3 py-1.5 rounded-lg font-bold border ${project === p ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>{PROJECT_LABEL[p]}</button>
         ))}
-        <label className={`flex items-center gap-1.5 ${project ? '' : 'opacity-50'}`}>세금계산서 엑셀
+        <label className={`flex items-center gap-1.5 ${project ? '' : 'opacity-50'}`}>세금계산서 또는 판매갯수 엑셀
           <input type="file" accept=".xlsx,.xls" disabled={!project} onChange={e => { load(e.target.files?.[0]); e.target.value = ''; }} className="text-xs" /></label>
-        {file && <span className="text-xs text-blue-700 break-all">{file.name} <button className="underline ml-1" onClick={() => setFile(null)}>지우기</button></span>}
+        {file && <span className="text-xs text-blue-700 break-all">[{file.kind}] {file.name} <button className="underline ml-1" onClick={() => setFile(null)}>지우기</button></span>}
         {!products && <span className="text-xs text-slate-400">제품 목록 불러오는 중…</span>}
       </div>
 

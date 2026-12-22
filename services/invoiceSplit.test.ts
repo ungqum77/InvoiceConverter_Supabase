@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { parseInvoiceLines, buildNameIndex, groupBySupplier, splitWorkbook, similarity, normName, UNKNOWN_SUPPLIER } from './invoiceSplit.ts';
+import { parseInvoiceLines, parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, similarity, normName, UNKNOWN_SUPPLIER } from './invoiceSplit.ts';
 
 const rows = [
   ['㈜미성상회 · 18회차 · [면세]'],
@@ -41,4 +41,17 @@ const sum = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['요약'], { header: 1
 assert.deepEqual(sum.at(-1), ['합계', 3, 333, 11868000, 0, 11868000]);
 
 assert.ok(similarity('참굴비 20미 가정용 특대 1.8kg 이상', '참굴비 20미 가정용 왕특대 1.8kg 이상') > similarity('참굴비 20미 가정용 특대 1.8kg 이상', '코카콜라 245ml x 30 일반'));
+// 판매갯수 파일: '전체' 시트만 읽고(카테고리 시트 중복 제외), 과세는 공급가 ÷ 1.1 반올림 단가
+const head = ['SKU', '제품명', '옵션', '규격', '과세여부', 'Point(판매가)', '공급가', '12/14', '총 판매갯수'];
+const cnt = [['제목'], head,
+  ['SUP-0001-P0161', '[국일] 전기요', '', '더블', '과세', 1100000, 170000, 5, 5],
+  ['SUP-0001-P0002', '민물장어', '손질', '1.2kg', '면세', 550000, 85000, '', 10],
+  ['SUP-0001-P0003', '안 팔림', '', '', '과세', 1, 1, '', ''],
+  ['합계', '', '', '', '', '', '', 5, 15]];
+const up = parseUpload([{ name: '요약', rows: [['카테고리', '제품 줄 수', '총 판매갯수']] }, { name: '전체', rows: cnt }, { name: '가전제품', rows: cnt.slice(0, 3) }]);
+assert.equal(up.kind, '판매갯수');
+assert.equal(up.lines.length, 2);
+assert.deepEqual(up.lines[0], { sheet: '과세', sku: 'SUP-0001-P0161', name: '[국일] 전기요', spec: '더블', qty: 5, unit: 154545, supply: 772725, tax: 77275 });
+assert.equal(up.lines[1].spec, '손질 / 1.2kg');
+assert.equal(parseUpload([{ name: '면세', rows }]).kind, '세금계산서');
 console.log('invoiceSplit ok');

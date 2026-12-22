@@ -5,11 +5,11 @@ import type { Project } from './project.ts';
 
 /**
  * 세금계산서 입력용 엑셀(시트 과세·면세, 머리글 품목·규격·수량·단가·공급가액·세액)을
- * 발주처별 시트로 나눈다. 파일에는 SKU 가 없어서 품목 이름으로 제품을 찾는다:
+ * 발주처별 시트로 나눈다. 판매갯수 파일은 SKU 로 찾고, 세금계산서 파일은 SKU 가 없어 품목 이름으로 찾는다:
  *   ① 사용자가 직접 고른 짝 ② 제품 이름 ③ 정산 기록에 남은 플랫폼 이름 → SKU
  * 키토·다온에 같은 이름(계란 등)이 있어 프로젝트를 먼저 고른다.
  */
-export interface InvoiceLine { sheet: string; name: string; spec: string; qty: number; unit: number; supply: number; tax: number }
+export interface InvoiceLine { sheet: string; sku?: string; name: string; spec: string; qty: number; unit: number; supply: number; tax: number }
 
 export const normName = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
 const num = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
@@ -28,6 +28,39 @@ export const parseInvoiceLines = (sheets: { name: string; rows: unknown[][] }[])
     }
   }
   return out;
+};
+
+/**
+ * 판매갯수 엑셀(머리글 SKU·제품명·옵션·규격·과세여부·공급가·날짜들·총 판매갯수).
+ * '전체' 시트가 있으면 그것만 읽는다 (카테고리 시트는 같은 줄을 나눠 담은 것이라 같이 읽으면 두 번 센다).
+ * 공급가는 부가세 포함 1개 값 → 세금계산서 파일과 같게: 과세 단가 = 공급가 ÷ 1.1 반올림, 공급가액 = 단가 × 수량.
+ */
+export const parseSalesCountLines = (sheets: { name: string; rows: unknown[][] }[]): InvoiceLine[] => {
+  const hasHeader = (rows: unknown[][]) => rows.findIndex(r => r.some(c => normName(c) === 'SKU') && r.some(c => normName(c) === '총 판매갯수'));
+  const usable = sheets.filter(s => hasHeader(s.rows) >= 0);
+  const pickSheets = usable.some(s => s.name === '전체') ? usable.filter(s => s.name === '전체') : usable;
+  const out: InvoiceLine[] = [];
+  for (const { rows } of pickSheets) {
+    const h = hasHeader(rows);
+    const col = (t: string) => rows[h].findIndex(c => normName(c) === t);
+    const [ki, ni, oi, si, vi, pi, qi] = ['SKU', '제품명', '옵션', '규격', '과세여부', '공급가', '총 판매갯수'].map(col);
+    for (const r of rows.slice(h + 1)) {
+      const sku = normName(r[ki]).toUpperCase(), name = normName(r[ni]);
+      if (!name || sku === '합계') continue;
+      const qty = num(r[qi]), price = num(r[pi]);
+      if (!qty) continue;
+      const exempt = normName(r[vi]) === '면세';
+      const unit = exempt ? price : Math.round(price / 1.1);
+      out.push({ sheet: exempt ? '면세' : '과세', sku, name, spec: [r[oi], r[si]].map(normName).filter(Boolean).join(' / '), qty, unit, supply: unit * qty, tax: price * qty - unit * qty });
+    }
+  }
+  return out;
+};
+
+/** 올린 파일이 판매갯수면 그것으로, 아니면 세금계산서 입력용으로 읽는다 */
+export const parseUpload = (sheets: { name: string; rows: unknown[][] }[]) => {
+  const counts = parseSalesCountLines(sheets);
+  return counts.length ? { kind: '판매갯수' as const, lines: counts } : { kind: '세금계산서' as const, lines: parseInvoiceLines(sheets) };
 };
 
 /** 이름 → 제품. 같은 이름인데 발주처가 다른 제품이 둘 이상이면 null (직접 고르게 함) */
@@ -69,7 +102,7 @@ export const groupBySupplier = (lines: InvoiceLine[], pick: (l: InvoiceLine) => 
     const p = pick(l);
     const supplier = p ? (normName(p.supplierName) || '발주처 없음') : UNKNOWN_SUPPLIER;
     if (!m.has(supplier)) m.set(supplier, { supplier, lines: [] });
-    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? '' });
+    m.get(supplier)!.lines.push({ ...l, sku: p?.sku ?? l.sku ?? '' });
   }
   return [...m.values()].sort((a, b) => (a.supplier === UNKNOWN_SUPPLIER ? 1 : b.supplier === UNKNOWN_SUPPLIER ? -1 : a.supplier.localeCompare(b.supplier, 'ko')));
 };
