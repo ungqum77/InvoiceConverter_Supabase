@@ -77,6 +77,10 @@ assert.equal(modelOf('LG 디오스 김치톡톡 327L  Z330MEEF21.AKOR', 'x'), 'Z
 assert.equal(modelOf('쿠쿠 3.5L 초음파가습기-CH-G0320FW'), 'CH-G0320FW');
 assert.equal(modelOf('', '전기주전자 HD-9351 (1.7L)'), 'HD-9351');
 assert.equal(modelOf('[애플] 아이패드 에어 M4 11 256GB'), '');
+assert.equal(modelOf('[한일의료기] EMF프리미엄 카본매트  HLD-S207(26) HLD-D207(26)'), 'HLD-S207(26) HLD-D207(26)');
+assert.equal(modelOf('원터치 가마솥 3~4인용 (가스불/인덕션/하이라이트)  MP1.4'), 'MP1.4');
+assert.equal(modelOf('로보락 로봇 청소기 Qrevo L Pro  Q-REVO_L_PRO'), 'Q-REVO_L_PRO');
+assert.equal(modelOf('LG전자 HOM-BOT AI 오브제컬렉션'), ''); // 숫자·밑줄 없는 영문은 모델 아님
 // 가전제품이 있는 시트만 품목과 규격 사이에 모델 칸, 그 밖 줄은 빈칸
 const tv = { ...P('SUP-9', 'TV', '내서농협'), category: '가전제품', additionalName: 'LG 85 TV 85QNED82BKA.AKR' };
 const mg = groupBySupplier([{ sheet: '과세', name: 'TV', spec: '85인치', qty: 1, unit: 1, supply: 1, tax: 0 }, { sheet: '과세', name: '한우', spec: '', qty: 1, unit: 1, supply: 1, tax: 0 }],

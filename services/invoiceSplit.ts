@@ -111,15 +111,16 @@ export const UNKNOWN_SUPPLIER = '발주처 모름';
 /** cost = 업체 지불 단가(제품 매입가). 0·없음은 모름(undefined) — 0원으로 더하지 않는다 */
 /**
  * 모델 번호: 따로 저장한 칸이 없어 추가 제품명 → 제품명 → 파일 품목명 순으로 글자에서 뽑는다.
- * 영문+숫자가 섞인 5글자 이상 덩어리 (1.7L·256GB 같은 용량은 뺌). "가습기-CH-G0320FW" 처럼 한글 뒤에 붙은 것도 떼어 낸다.
+ * 영문+숫자(또는 밑줄, Q-REVO_L_PRO)가 섞인 5글자 이상 덩어리 (1.7L·256GB 같은 용량은 뺌). "가습기-CH-G0320FW" 처럼 한글 뒤에 붙은 것도 떼어 낸다.
  * shortcut: 글자 규칙이라 "SI 707PU" 는 707PU 만 잡힌다. 틀리는 게 많아지면 제품에 모델 번호 칸을 만든다.
  */
 const UNIT = /^\d+(\.\d+)?(L|ML|W|KW|GB|TB|KG|G|CM|MM|PA|V|HZ)$/i;
 export const modelOf = (...texts: (string | undefined)[]) => {
   for (const t of texts) {
-    const found = String(t ?? '').split(/[\s()[\],]+/)
-      .map(w => w.replace(/^[^\x00-\x7F]+-?/, '').replace(/^-+|-+$/g, ''))
-      .filter(w => w.length >= 5 && /[A-Za-z]/.test(w) && /\d/.test(w) && !/[^\x00-\x7F]/.test(w) && !UNIT.test(w));
+    // 바로 붙은 괄호는 모델의 일부 (HLD-S207(26)), 띄어 쓴 괄호는 떼어 냄 ((1.7L))
+    const found = String(t ?? '').split(/[\s[\],]+/)
+      .map(w => w.replace(/^\((.*)\)$/, '$1').replace(/^[^\x00-\x7F]+-?/, '').replace(/^-+|-+$/g, ''))
+      .filter(w => w.length >= 5 && /[A-Za-z]/.test(w) && /[\d_]/.test(w) && !/[^\x00-\x7F]/.test(w) && !UNIT.test(w));
     if (found.length) return [...new Set(found)].join(' ');
   }
   return '';
