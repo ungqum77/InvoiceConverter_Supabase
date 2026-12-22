@@ -7,7 +7,8 @@
 import type { SalesRecord } from '../../types';
 import type { Item, TaxKind } from './types.ts';
 
-export interface RoundLine { sku: string; name: string; kind: TaxKind | null; qty: number; total: number; supply: number; tax: number }
+/** unit = 세금집계 파일의 '단가' 칸 값 그대로 (있을 때만, 발주처별 나누기에서 씀) */
+export interface RoundLine { sku: string; name: string; kind: TaxKind | null; qty: number; total: number; supply: number; tax: number; unit?: number }
 
 const vatOfTotal = (total: number) => total - Math.round(total / 1.1);
 
@@ -56,6 +57,7 @@ export const taxSummaryLines = (sheets: unknown[][][]): RoundLine[] => {
       const line = map.get(key) ?? { sku, name: String(r[c.name] ?? ''), kind, qty: 0, total: 0, supply: 0, tax: 0 };
       line.qty += Number(r[c.qty]) || 0; line.supply += Number(r[c.supply]) || 0;
       line.tax += Number(r[c.vat]) || 0; line.total += Number(r[c.total]) || 0;
+      if (!line.unit && head.includes('단가')) line.unit = Number(r[col('단가')]) || undefined;
       map.set(key, line);
     }
   }

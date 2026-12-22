@@ -35,7 +35,7 @@ export const parseInvoiceLines = (sheets: { name: string; rows: unknown[][] }[])
 /**
  * 판매갯수 엑셀(머리글 SKU·제품명·옵션·규격·과세여부·공급가·날짜들·총 판매갯수).
  * '전체' 시트가 있으면 그것만 읽는다 (카테고리 시트는 같은 줄을 나눠 담은 것이라 같이 읽으면 두 번 센다).
- * 공급가는 부가세 포함 1개 값 → 세금계산서 파일과 같게: 과세 단가 = 공급가 ÷ 1.1 반올림, 공급가액 = 단가 × 수량.
+ * 공급가는 부가세 포함 1개 값 → 단가 칸에는 그대로 쓰고, 공급가액은 세금계산서 파일과 같게 (공급가 ÷ 1.1 반올림) × 수량.
  */
 export const parseSalesCountLines = (sheets: { name: string; rows: unknown[][] }[]): InvoiceLine[] => {
   const hasHeader = (rows: unknown[][]) => rows.findIndex(r => r.some(c => normName(c) === 'SKU') && r.some(c => normName(c) === '총 판매갯수'));
@@ -52,8 +52,8 @@ export const parseSalesCountLines = (sheets: { name: string; rows: unknown[][] }
       const qty = num(r[qi]), price = num(r[pi]);
       if (!qty) continue;
       const exempt = normName(r[vi]) === '면세';
-      const unit = exempt ? price : Math.round(price / 1.1);
-      out.push({ sheet: exempt ? '면세' : '과세', sku, name, spec: [r[oi], r[si]].map(normName).filter(Boolean).join(' / '), qty, unit, supply: unit * qty, tax: price * qty - unit * qty });
+      const net = exempt ? price : Math.round(price / 1.1); // 공급가액 계산용 (세금계산서 파일과 같은 값)
+      out.push({ sheet: exempt ? '면세' : '과세', sku, name, spec: [r[oi], r[si]].map(normName).filter(Boolean).join(' / '), qty, unit: price, supply: net * qty, tax: price * qty - net * qty });
     }
   }
   return out;
@@ -62,7 +62,7 @@ export const parseSalesCountLines = (sheets: { name: string; rows: unknown[][] }
 /**
  * 올린 파일 종류를 머리글로 알아본다: 세금계산서집계(제품코드·세금·공급가액·세액, 홈택스 탭과 같은 읽기)
  * → 판매갯수(SKU·총 판매갯수) → 세금계산서 입력용(품목·수량, SKU 없음).
- * 세금계산서집계는 과세/면세를 '세금' 칸으로 나누고 금액은 파일 값 그대로, 단가 = 공급가액 ÷ 수량.
+ * 세금계산서집계는 과세/면세를 '세금' 칸으로 나누고 금액·단가 모두 파일 값 그대로.
  */
 export const parseUpload = (sheets: { name: string; rows: unknown[][] }[]) => {
   const summary = taxSummaryLines(sheets.map(s => s.rows));
@@ -70,7 +70,7 @@ export const parseUpload = (sheets: { name: string; rows: unknown[][] }[]) => {
     kind: '세금계산서집계' as const,
     lines: summary.map((l): InvoiceLine => ({
       sheet: l.kind === 'exempt' ? '면세' : l.kind === 'taxable' ? '과세' : '모름', sku: l.sku.trim().toUpperCase(), name: normName(l.name), spec: '',
-      qty: l.qty, unit: l.qty ? Math.round(l.supply / l.qty) : 0, supply: l.supply, tax: l.tax,
+      qty: l.qty, unit: l.unit ?? (l.qty ? Math.round(l.total / l.qty) : 0), supply: l.supply, tax: l.tax,
     })),
   };
   const counts = parseSalesCountLines(sheets);
