@@ -5,6 +5,7 @@ import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-reac
 import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
 import { InvoiceSplitPanel } from './InvoiceSplitPanel';
+import { ReportTabGuide, Tab } from './ReportTabGuide';
 import { StatementCheckPanel } from './StatementCheckPanel';
 import { ActualProfitPanel } from './ActualProfitPanel';
 import { BackMarginTransferPanel } from './BackMarginTransferPanel';
@@ -20,7 +21,6 @@ import { writeCoopReportXlsx } from '../services/coopReportXlsx';
  * 누적 판매·수익 + 창원시축산농협 보고서 (관리자 전용)
  * 회차가 있는 정산 기록만 센다. 이미 저장된 금액을 그대로 쓰고 새 단가로 다시 계산하지 않는다.
  */
-type Tab = 'sum' | 'coop' | 'hometax' | 'split' | 'check' | 'actual' | 'transfer';
 type ProjectFilter = 'ALL' | Project;
 
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -227,6 +227,8 @@ export const SalesReport: React.FC = () => {
           </button>
         ))}
       </div>
+
+      <ReportTabGuide tab={tab} />
 
       {loading && <div className="p-10 text-center text-slate-400">불러오는 중…</div>}
 
