@@ -1,4 +1,5 @@
 
+import type { RoundDailyRow, RoundDailyTotal } from './roundHistory';
 import { supabase } from './supabase';
 import type { SupplierHistoryEntry } from './project';
 import type { Party } from './hometax/types';
@@ -828,6 +829,27 @@ export const fetchRoundSalesRecords = async (): Promise<SalesRecord[]> => {
         if (!data || data.length < PAGE) break;
     }
     return out;
+};
+
+/* ── 회차 데일리 기록 (migration-round-daily.sql) ───────────── */
+/** 키토 DB 의 지금 판매량을 오늘 기록으로 저장한다 */
+export const syncRounds = async () => {
+    const { error } = await supabase.functions.invoke('sync-rounds');
+    if (error) {
+        const detail = await (error as any).context?.json?.().catch(() => null);
+        throw new Error(detail?.error || error.message);
+    }
+};
+export const fetchRoundDailyTotals = async (): Promise<RoundDailyTotal[]> => {
+    // shortcut: 한 번에 1000일치까지. 그보다 쌓이면 나눠 읽는다
+    const { data, error } = await supabase.from('round_daily_total').select('*').order('snap_date', { ascending: false }).order('round_no', { ascending: false }).limit(1000);
+    if (error) throw error;
+    return data || [];
+};
+export const fetchRoundDaily = async (roundNo: number, date: string): Promise<RoundDailyRow[]> => {
+    const { data, error } = await supabase.from('round_daily').select('*').eq('round_no', roundNo).eq('snap_date', date).order('sku');
+    if (error) throw error;
+    return data || [];
 };
 
 /** 홈택스 일괄발급용 사업자 정보 (SUPPLIER = 미성상회, KITO·DAON = 공급받는자). migration-hometax-parties.sql */

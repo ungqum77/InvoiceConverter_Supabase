@@ -5,6 +5,7 @@ import { Download, Printer, RefreshCw, AlertTriangle, Trash2 } from 'lucide-reac
 import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
 import { InvoiceSplitPanel } from './InvoiceSplitPanel';
+import { RoundHistoryPanel } from './RoundHistoryPanel';
 import { ReportTabGuide, Tab } from './ReportTabGuide';
 import { StatementCheckPanel } from './StatementCheckPanel';
 import { ActualProfitPanel } from './ActualProfitPanel';
@@ -215,7 +216,7 @@ export const SalesReport: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
-        {([['sum', '누적 판매·수익'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일'], ['split', '세금계산서 → 발주처별'], ['check', '거래명세서 검수'], ['actual', '실제 수익 (명세서)'], ['transfer', '빽마진 농협 이체']] as [Tab, string][]).map(([t, label]) => (
+        {([['sum', '누적 판매·수익'], ['rounds', '회차 기록 (매일)'], ['coop', '창원시축산농협 보고서'], ['hometax', '홈택스 일괄발급 파일'], ['split', '세금계산서 → 발주처별'], ['check', '거래명세서 검수'], ['actual', '실제 수익 (명세서)'], ['transfer', '빽마진 농협 이체']] as [Tab, string][]).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 rounded-lg text-sm font-bold border ${tab === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>
         ))}
@@ -417,6 +418,7 @@ export const SalesReport: React.FC = () => {
       {!loading && tab === 'actual' && <ActualProfitPanel records={records} project={project} />}
       {!loading && tab === 'check' && <StatementCheckPanel records={records} project={project} />}
       {!loading && tab === 'hometax' && <HometaxPanel records={records} project={project} product={productInfo} />}
+      {!loading && tab === 'rounds' && <RoundHistoryPanel records={records} product={productInfo} />}
       {!loading && tab === 'split' && <InvoiceSplitPanel records={records} project={project} />}
 
       {!loading && tab === 'coop' && (

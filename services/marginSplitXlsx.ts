@@ -17,7 +17,7 @@ const NAESEO = '내서농협';
 const GROUPS = ['전자제품(축협+내서)', '축협 그외', '금농', '그외'];
 const groupOf = (l: MarginLine) => (l.appliance && (l.supplier === COOP_SUPPLIER || l.supplier === NAESEO) ? 0 : l.supplier === COOP_SUPPLIER ? 1 : l.supplier === '금농' ? 2 : 3);
 
-interface MarginLine { supplier: string; appliance: boolean; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
+export interface MarginLine { supplier: string; appliance: boolean; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
 
 /** 공급처는 정산 공급처 이력(그 날짜)이 먼저, 없으면 제품의 공급처. 매입가가 없으면 마진을 비운다 (0원으로 계산하지 않는다) */
 export const marginLines = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Product | undefined, history: SupplierHistoryEntry[], date: string): MarginLine[] =>
@@ -60,7 +60,15 @@ const ratio = (a: number, b: number): number | '' => (b ? a / b : '');
 const sumBy = (ls: MarginLine[], f: (l: MarginLine) => number) => ls.reduce((s, l) => s + f(l), 0);
 const cutOf = (l: MarginLine) => (l.margin ?? 0) * (l.supplier === COOP_SUPPLIER ? 1 - COOP_CUT : 1);
 
-export const marginSheets = (all: MarginLine[], title: string): Sheet[] => {
+/** 화면용 묶음별 합계 (엑셀 요약과 같은 값) */
+export const groupTotals = (all: MarginLine[]) => GROUPS.map((name, g) => {
+  const ls = all.filter(l => groupOf(l) === g);
+  return { name, items: ls.length, qty: sumBy(ls, l => l.qty), sales: sumBy(ls, l => l.sales), margin: sumBy(ls, l => l.margin ?? 0), cut: sumBy(ls, cutOf) };
+});
+
+const COST_NOTE = '매입 단가·택배비·기타비용은 송장.com 제품에 등록된 지금 값이고, 택배비는 1개당 1건으로 계산했습니다.';
+
+export const marginSheets = (all: MarginLine[], title: string, costNote = COST_NOTE): Sheet[] => {
   const rank = (l: MarginLine) => (l.supplier === NAESEO ? 1 : 0);   // 축협 다음에 내서
   const groups = GROUPS.map((_, g) => all.filter(l => groupOf(l) === g)
     .sort((a, b) => (g === 0 ? rank(a) - rank(b) : 0) || (b.margin ?? -Infinity) - (a.margin ?? -Infinity) || 0));
@@ -110,15 +118,15 @@ export const marginSheets = (all: MarginLine[], title: string): Sheet[] => {
       [],
       [`비율은 ${COOP_SUPPLIER} 제품에만 적용했습니다. ${NAESEO} 제품은 원래 마진 그대로입니다.`],
       ['마진 = 매출 − 매입 − 택배비 − 기타비용(마켓수수료 포함). 부가세를 내기 전 금액입니다.'],
-      ['매입 단가·택배비·기타비용은 송장.com 제품에 등록된 지금 값이고, 택배비는 1개당 1건으로 계산했습니다.'],
+      [costNote],
       ...(missing ? [[`※ 매입가가 없는 ${missing}줄은 매출에만 들어가고 마진에서는 빠졌습니다. 매입가를 넣고 다시 뽑으세요.`]] : []),
     ],
   };
   return [summary, ...details];
 };
 
-export const writeMarginXlsx = async (lines: MarginLine[], title: string): Promise<Uint8Array> => {
-  const sheets = marginSheets(lines, title);
+export const writeMarginXlsx = async (lines: MarginLine[], title: string, costNote?: string): Promise<Uint8Array> => {
+  const sheets = marginSheets(lines, title, costNote);
   const wb = XLSX.utils.book_new();
   for (const s of sheets) {
     const ws = XLSX.utils.aoa_to_sheet(s.rows.map(r => r.map(c => (typeof c === 'object' ? { t: c.v === '' ? 's' : 'n', ...c } : c))));
