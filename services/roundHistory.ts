@@ -10,13 +10,42 @@ const withMargin = (l: Omit<MarginLine, 'sales' | 'margin'>): MarginLine => ({
   ...l, sales: l.qty * l.unit, margin: l.cost === undefined ? undefined : l.qty * (l.unit - l.cost - l.ship - l.other),
 });
 
-/** 백마진을 제품의 1개당 기타비용에 나눠 넣는다 → 화면·엑셀의 마진이 모두 백마진을 뺀 값이 된다 */
-export const applyBackMargins = (lines: MarginLine[], back: { sku: string; qty: number; unit_amount: number }[]): MarginLine[] => {
-  if (!back.length) return lines;
-  const amount = new Map<string, number>(), sold = new Map<string, number>();
-  for (const b of back) amount.set(b.sku, (amount.get(b.sku) ?? 0) + b.qty * b.unit_amount);
-  for (const l of lines) if (l.cost !== undefined) sold.set(l.sku, (sold.get(l.sku) ?? 0) + l.qty);
-  return lines.map(l => (l.cost !== undefined && amount.has(l.sku) ? withMargin({ ...l, other: l.other + amount.get(l.sku)! / sold.get(l.sku)! }) : l));
+export interface BackMargin { project: string; round_label: string; sku: string; qty: number; unit_amount: number }
+export const roundNoIn = (s?: string) => Number(s?.match(/\d+/)?.[0]) || 0;
+const marginSum = (ls: MarginLine[]) => ls.reduce((s, l) => s + (l.margin ?? 0), 0);
+
+/**
+ * 백마진 빼기. 돌려준 금액이 판매 단가 전액이면 물건을 안 보낸 것이므로 수량째 뺀다 (매출도 매입도 없던 일, 1개당 손익 0).
+ * 일부 금액이면 물건은 보낸 것이므로 그 금액만 1개당 기타비용에 나눠 넣는다.
+ */
+export const applyBackMargins = (lines: MarginLine[], back: Pick<BackMargin, 'sku' | 'qty' | 'unit_amount'>[]): MarginLine[] => {
+  const out = [...lines];
+  for (const b of back) {
+    let rest = b.qty;
+    out.forEach((l, i) => {
+      if (l.sku !== b.sku || b.unit_amount < l.unit) return;
+      const n = Math.min(rest, l.qty);
+      rest -= n;
+      out[i] = withMargin({ ...l, qty: l.qty - n });
+    });
+    const part = (l: MarginLine) => l.sku === b.sku && b.unit_amount < l.unit && l.cost !== undefined;
+    const sold = out.reduce((s, l) => s + (part(l) ? l.qty : 0), 0);
+    if (rest && sold) out.forEach((l, i) => { if (part(l)) out[i] = withMargin({ ...l, other: l.other + (rest * b.unit_amount) / sold }); });
+  }
+  return out;
+};
+
+/** 백마진 줄마다 정산 기록의 수익에서 실제로 줄어드는 금액 (누적 판매·수익 탭). 차수로 적었어도 그 회차 전체의 평균 단가로 계산한다 */
+export const backMarginLosses = <T extends BackMargin>(records: SalesRecord[], back: T[]): T[] => {
+  const left = new Map<string, MarginLine[]>();
+  return back.map(b => {
+    const round = roundNoIn(b.round_label), key = `${b.project}|${round}|${b.sku}`;
+    const lines = left.get(key) ?? recordLines(records.filter(r => r.product_sku === b.sku && r.project === b.project && roundNoIn(r.round_name) === round), new Map());
+    if (!lines.some(l => b.unit_amount >= l.unit)) return b;
+    const next = applyBackMargins(lines, [b]);
+    left.set(key, next);
+    return { ...b, unit_amount: b.qty ? (marginSum(lines) - marginSum(next)) / b.qty : 0 };
+  });
 };
 
 /** 공급처별(key = supplier) 또는 제품별(key = sku) 합계 */

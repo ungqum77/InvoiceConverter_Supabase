@@ -13,6 +13,7 @@ import { BackMarginTransferPanel } from './BackMarginTransferPanel';
 import { SalesRecord } from '../types';
 import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords, fetchBackMargins, saveBackMargin, BackMarginRow } from '../services/dbService';
 import { PROJECT_LABEL, Project } from '../services/project';
+import { backMarginLosses } from '../services/roundHistory';
 import {
   byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound, COOP_SUPPLIER, coopGroupOf, APPLIANCE,
 } from '../services/report';
@@ -71,9 +72,9 @@ const BackMarginEditor: React.FC<{ project: string; round: string; records: Sale
     if (!items.length) return <div className="text-slate-500 whitespace-normal">이 회차에는 백마진 제품이 없습니다. 단가표 화면의 "백마진(1개당)" 칸에 금액을 넣은 제품만 나옵니다.</div>;
     return (
       <div className="space-y-1">
-        <div className="text-slate-500 whitespace-normal">돌려준 갯수를 적으면 갯수 × 1개당 금액(3.3% 원천세 포함 전액)을 수익에서 뺍니다. 0 이면 지웁니다.</div>
+        <div className="text-slate-500 whitespace-normal">돌려준 갯수를 적으면 갯수 × 1개당 금액(3.3% 원천세 포함 전액)을 수익에서 뺍니다. 1개당 금액이 판매가 전액이면 물건을 안 보낸 것으로 보고 그 제품의 수익만 뺍니다. 0 이면 지웁니다.</div>
         <table className="text-xs">
-          <thead className="text-slate-500"><tr>{['SKU', '제품명', '판매 수량', '1개당', '백마진 갯수', '백마진'].map(h => <th key={h} className="px-2 py-1 text-left font-bold">{h}</th>)}</tr></thead>
+          <thead className="text-slate-500"><tr>{['SKU', '제품명', '판매 수량', '1개당', '백마진 갯수', '돌려준 돈'].map(h => <th key={h} className="px-2 py-1 text-left font-bold">{h}</th>)}</tr></thead>
           <tbody>
             {items.map(p => (
               <tr key={p.sku}>
@@ -126,7 +127,7 @@ export const SalesReport: React.FC = () => {
 
   const filtered = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
   const onBackMargin = (row: BackMarginRow) => setBackMargins(list => [...list.filter(b => !(b.project === row.project && b.round_label === row.round_label && b.sku === row.sku)), ...(row.qty ? [row] : [])]);
-  const bmMap = useMemo(() => backMarginByRound(backMargins), [backMargins]);
+  const bmMap = useMemo(() => backMarginByRound(backMarginLosses(records, backMargins)), [records, backMargins]);
   const rounds = useMemo(() => byRound(filtered).map(r => {
     const backMargin = bmMap.get(`${r.project}|${r.round}`) ?? 0;
     return { ...r, backMargin, net: r.profit - backMargin };

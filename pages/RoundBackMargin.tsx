@@ -4,7 +4,7 @@ import { BackMarginRow, saveBackMargin } from '../services/dbService';
 import { MarginLine } from '../services/marginSplitXlsx';
 import { won } from './RoundHistoryParts';
 
-/** 백마진 입력: 제품을 고르고 갯수를 적으면 갯수 × 공급가격(키토에서 받는 단가)을 이 회차의 마진에서 뺀다. 단가는 고칠 수 있다. */
+/** 백마진 입력. 공급가격 전액을 돌려주면 물건을 안 보낸 것으로 보고 수량째 빼고, 일부면 그 금액만 뺀다 (applyBackMargins). */
 export const RoundBackMargin: React.FC<{
   rows: BackMarginRow[]; lines: MarginLine[]; labelOf: (sku: string) => string; onSaved: (r: BackMarginRow) => void;
 }> = ({ rows, lines, labelOf, onSaved }) => {
@@ -40,7 +40,7 @@ export const RoundBackMargin: React.FC<{
   const box = 'border border-slate-300 rounded-lg px-2 py-1.5 text-sm';
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-      <div className="text-sm break-keep"><b>백마진 빼기</b> <span className="text-slate-500">제품을 골라 갯수를 적으면, 이 회차의 마진에서 <b>갯수 × 공급가격</b>을 뺍니다. 공급가격은 키토에서 받는 단가로 자동으로 채워집니다.</span></div>
+      <div className="text-sm break-keep"><b>백마진 빼기</b> <span className="text-slate-500">물건은 안 보내고 받은 돈만 돌려준 제품과 갯수를 적습니다. 그 갯수는 <b>수량·매출·매입·마진에서 모두 빠집니다.</b> 물건을 보내고 일부만 돌려줬으면 돌려준 금액을 공급가격보다 적게 고쳐 적으세요. 그 금액만 마진에서 뺍니다.</span></div>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-600 flex-1 min-w-[min(100%,260px)]">제품
           <select value={sku} onChange={e => choose(e.target.value)} className={`${box} block w-full mt-1`}>
@@ -49,14 +49,14 @@ export const RoundBackMargin: React.FC<{
           </select>
         </label>
         <label className="text-xs text-slate-600">갯수<input inputMode="numeric" value={qty} onChange={e => setQty(e.target.value)} className={`${box} block w-24 mt-1 text-right`} /></label>
-        <label className="text-xs text-slate-600">공급가격(원)<input inputMode="numeric" value={unit} onChange={e => setUnit(e.target.value)} className={`${box} block w-32 mt-1 text-right`} /></label>
+        <label className="text-xs text-slate-600">1개당 돌려준 돈(원)<input inputMode="numeric" value={unit} onChange={e => setUnit(e.target.value)} className={`${box} block w-32 mt-1 text-right`} /></label>
         <Button size="sm" type="submit" isLoading={busy}>저장</Button>
       </form>
       {rows.length > 0 && (
         <ul className="divide-y divide-slate-100 text-sm">{rows.map(r => (
           <li key={`${r.round_label}|${r.sku}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
             <span className="flex-1 min-w-[180px] break-keep">{nameOf(r.sku)} <span className="text-xs text-slate-500">{r.round_label}</span></span>
-            <span className="tabular-nums whitespace-nowrap">{won(r.qty)}개 × {won(r.unit_amount)}원 = <b>{won(r.qty * r.unit_amount)}원</b></span>
+            <span className="tabular-nums whitespace-nowrap">{won(r.qty)}개 × {won(r.unit_amount)}원 = <b>{won(r.qty * r.unit_amount)}원</b> 돌려줌</span>
             <button className="text-red-700 hover:underline whitespace-nowrap" disabled={busy} onClick={() => window.confirm(`${nameOf(r.sku)} 백마진을 지울까요?`) && store({ ...r, qty: 0 })}>지우기</button>
           </li>))}</ul>
       )}

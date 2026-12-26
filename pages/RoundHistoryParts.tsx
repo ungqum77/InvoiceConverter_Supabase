@@ -46,7 +46,7 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
   );
 };
 
-/** margin 은 백마진을 뺀 값, back 은 뺀 백마진 */
+/** margin 은 백마진을 뺀 값, back 은 백마진 때문에 줄어든 마진 */
 export interface TotalRow { name: string; items: number; qty: number; sales: number; margin: number; back: number; cut?: number; lines: MarginLine[] }
 
 /** 합계표: 이름을 누르면 그 안의 제품이 펼쳐진다 */
@@ -59,7 +59,7 @@ export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?:
     {hasBack && <><td className={num}>{won(r.margin + r.back)}</td><td className={num}>{r.back ? `-${won(r.back)}` : ''}</td></>}
     <td className={num}>{won(r.margin)}</td><td className={num}>{pct(r.margin, r.sales)}</td>{cutLabel && <td className={num}>{won(r.cut ?? 0)}</td>}
   </>;
-  const heads = [title, '품목 수', '수량', '매출', ...(hasBack ? ['마진', '백마진', '백마진 뺀 마진'] : ['마진']), '마진율', ...(cutLabel ? [cutLabel] : [])];
+  const heads = [title, '품목 수', '수량', '매출', ...(hasBack ? ['빼기 전 마진', '백마진 제품의 마진', '백마진 뺀 마진'] : ['마진']), '마진율', ...(cutLabel ? [cutLabel] : [])];
   return (
     <div className={card}>
       <table className="w-full text-sm">

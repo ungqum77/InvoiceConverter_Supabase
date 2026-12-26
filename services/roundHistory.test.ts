@@ -1,6 +1,6 @@
 // 실행: node services/roundHistory.test.ts
 import assert from 'node:assert/strict';
-import { applyBackMargins, dailyLines, recordLines, totalsBy } from './roundHistory.ts';
+import { applyBackMargins, backMarginLosses, dailyLines, recordLines, totalsBy } from './roundHistory.ts';
 import { groupTotals } from './marginSplitXlsx.ts';
 
 const D = (o: object) => ({ sku: 'A', name: 'A', qty: 2, unit_price: 1000, supplier: '금농', appliance: false, purchase_cost: 700, shipping_cost: 50, other_cost: 10, ...o });
@@ -24,7 +24,16 @@ const sumMargin = (ls: typeof past) => ls.reduce((s, l) => s + (l.margin ?? 0), 
 const net = applyBackMargins(past, [{ sku: 'A', qty: 2, unit_amount: 50 }, { sku: 'A', qty: 1, unit_amount: 30 }, { sku: 'X', qty: 1, unit_amount: 999 }]);
 assert.ok(Math.abs(sumMargin(past) - sumMargin(net) - 130) < 1e-6);
 assert.equal(net[2].margin, undefined);
-assert.equal(applyBackMargins(past, []), past);
+assert.deepEqual(applyBackMargins(past, []), past);
+// 전액을 돌려준 제품(한돈 구이세트 140개): 물건을 안 보냈으므로 수량·매출·매입이 함께 빠지고 1개당 손익은 0
+const pork = dailyLines([D({ sku: 'P', qty: 152, unit_price: 85000, purchase_cost: 55000, shipping_cost: 0, other_cost: 0 })]);
+const full = applyBackMargins(pork, [{ sku: 'P', qty: 140, unit_amount: 85000 }])[0];
+assert.deepEqual([full.qty, full.sales, full.margin], [12, 1020000, 360000]);
+assert.equal(applyBackMargins(pork, [{ sku: 'P', qty: 999, unit_amount: 85000 }])[0].qty, 0);   // 판 것보다 많이 빼지 않는다
+// 누적 탭: 전액이면 1개당 수익만, 일부면 적은 금액 그대로, 정산 기록이 없으면 그대로
+const rec = [R({ project: 'KITO', round_name: '17회', product_sku: 'P', quantity: 434, unit_sales_price: 85000, unit_purchase_cost: 55000, total_shipping_cost: 0, net_profit: 1 })];
+const B = (o: object) => ({ project: 'KITO', round_label: '17회 11차', sku: 'P', qty: 410, unit_amount: 85000, ...o });
+assert.deepEqual(backMarginLosses(rec, [B({}), B({ qty: 5, unit_amount: 1000 }), B({ round_label: '18회' })]).map(b => b.unit_amount), [30000, 1000, 85000]);
 const bySku = totalsBy(past, 'sku');
 assert.deepEqual(bySku.map(t => [t.key, t.items, t.qty, t.sales]), [['A', 2, 4, 4100], ['X', 1, 1, 1000]]);
 console.log('roundHistory 통과');
