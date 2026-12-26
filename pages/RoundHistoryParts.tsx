@@ -11,15 +11,17 @@ export const td = 'px-3 py-2 border-b border-slate-100';
 export const num = `${td} text-right tabular-nums whitespace-nowrap`;
 export const card = 'bg-white rounded-xl border border-slate-200 overflow-x-auto';
 
+/** 단가·택배비·기타비용은 1개 기준. 백마진 줄의 기타비용은 돌려준 돈 */
 const COLS: { name: string; value: (l: MarginLine) => string | number | undefined }[] = [
   { name: '공급처', value: l => supplierGroup(l.supplier, l.appliance) }, { name: 'SKU', value: l => l.sku }, { name: '제품명', value: l => l.name },
   { name: '수량', value: l => l.qty }, { name: '판매 단가', value: l => l.unit }, { name: '매입 단가', value: l => l.cost },
+  { name: '택배비', value: l => l.ship }, { name: '기타비용', value: l => l.other },
   { name: '매출', value: l => l.sales }, { name: '마진', value: l => l.margin }, { name: '마진율', value: l => (l.margin === undefined || !l.sales ? undefined : l.margin / l.sales) },
 ];
 
 /** 제목을 누르면 정렬 (숫자는 큰 것부터, 글자는 가나다부터). 값이 없는 줄은 늘 맨 아래 */
 export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
-  const [sort, setSort] = useState({ col: 6, desc: true });
+  const [sort, setSort] = useState({ col: 8, desc: true });
   const sorted = useMemo(() => {
     const { value } = COLS[sort.col];
     return [...lines].sort((a, b) => {
@@ -40,7 +42,7 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
       <tbody>{sorted.map((l, i) => (
         <tr key={i} className={l.back ? 'text-blue-700' : ''}>
           <td className={`${td} whitespace-nowrap`}>{supplierGroup(l.supplier, l.appliance)}</td><td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td><td className={`${td} break-keep min-w-[200px]`}>{l.name}</td>
-          <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.unit)}</td><td className={num}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{won(l.sales)}</td>
+          <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.unit)}</td><td className={num}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{won(l.ship)}</td><td className={num}>{won(l.other)}</td><td className={num}>{won(l.sales)}</td>
           <td className={num}>{l.margin === undefined ? '' : won(l.margin)}</td><td className={num}>{l.margin === undefined ? '' : pct(l.margin, l.sales)}</td>
         </tr>))}</tbody>
     </table>
@@ -49,22 +51,24 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
 
 /** margin 은 백마진을 뺀 값, back 은 백마진 때문에 줄어든 마진 */
 export interface TotalRow { name: string; items: number; qty: number; sales: number; refund: number; margin: number; back: number; cut?: number; lines: MarginLine[] }
+const costOf = (r: Pick<TotalRow, 'lines'>, f: (l: MarginLine) => number) => r.lines.reduce((s, l) => s + l.qty * f(l), 0);
 
 /** 합계표: 이름을 누르면 그 안의 제품이 펼쳐진다 */
 export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?: string }> = ({ title, rows, cutLabel }) => {
   const [open, setOpen] = useState<string[]>([]);
   const add = (f: (r: TotalRow) => number) => rows.reduce((s, r) => s + f(r), 0);
-  const hasBack = rows.some(r => r.back);
-  const cells = (r: Omit<TotalRow, 'name' | 'lines'>) => <>
+  const hasBack = rows.some(r => r.refund);
+  const cells = (r: Omit<TotalRow, 'name'>) => <>
     <td className={num}>{won(r.items)}</td><td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}{r.refund ? <span className="block text-xs font-bold text-blue-700">(백마진 제외 {won(r.sales - r.refund)})</span> : null}</td>
-    {hasBack && <><td className={num}>{won(r.margin + r.back)}</td><td className={num}>{r.back ? `-${won(r.back)}` : ''}</td></>}
-    <td className={num}>{won(r.margin)}</td><td className={num}>{pct(r.margin, r.sales)}</td>{cutLabel && <td className={num}>{won(r.cut ?? 0)}</td>}
+    <td className={num}>{won(costOf(r, l => l.cost ?? 0))}</td><td className={num}>{won(costOf(r, l => l.ship))}</td><td className={num}>{won(costOf(r, l => l.other) - r.refund)}</td>
+    {hasBack && <td className={num}>{r.refund ? won(r.refund) : ''}</td>}
+    <td className={`${num} font-bold`}>{won(r.margin)}{r.back ? <span className="block text-xs font-normal text-slate-500">(백마진 전 {won(r.margin + r.back)})</span> : null}</td><td className={num}>{pct(r.margin, r.sales)}</td>{cutLabel && <td className={num}>{won(r.cut ?? 0)}</td>}
   </>;
-  const heads = [title, '품목 수', '수량', '매출', ...(hasBack ? ['빼기 전 마진', '백마진 제품의 마진', '백마진 뺀 마진'] : ['마진']), '마진율', ...(cutLabel ? [cutLabel] : [])];
+  const heads = [title, '품목 수', '수량', '매출', '−매입', '−택배비', '−기타비용', ...(hasBack ? ['−백마진'] : []), '=마진', '마진율', ...(cutLabel ? [cutLabel] : [])];
   return (
     <div className={card}>
       <table className="w-full text-sm">
-        <thead className="bg-slate-50 text-slate-500"><tr>{heads.map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+        <thead className="bg-slate-50 text-slate-500"><tr>{heads.map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''} ${h === cutLabel ? '!whitespace-normal break-keep min-w-[110px]' : ''}`}>{h}</th>)}</tr></thead>
         <tbody>
           {rows.map(r => {
             const on = open.includes(r.name);
@@ -80,7 +84,7 @@ export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?:
                 {on && <tr><td colSpan={heads.length} className="p-0 pl-4 bg-blue-50 border-b-2 border-blue-200"><ProductTable lines={r.lines} /></td></tr>}
               </React.Fragment>);
           })}
-          <tr className="font-bold bg-slate-50"><td className={td}>합계</td>{cells({ items: add(r => r.items), qty: add(r => r.qty), sales: add(r => r.sales), refund: add(r => r.refund), margin: add(r => r.margin), back: add(r => r.back), cut: add(r => r.cut ?? 0) })}</tr>
+          <tr className="font-bold bg-slate-50"><td className={td}>합계</td>{cells({ items: add(r => r.items), qty: add(r => r.qty), sales: add(r => r.sales), refund: add(r => r.refund), margin: add(r => r.margin), back: add(r => r.back), cut: add(r => r.cut ?? 0), lines: rows.flatMap(r => r.lines) })}</tr>
         </tbody>
       </table>
     </div>
