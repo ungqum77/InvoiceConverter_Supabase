@@ -125,6 +125,7 @@ export const SalesReport: React.FC = () => {
   useEffect(() => { load(); }, []);
 
   const filtered = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
+  const onBackMargin = (row: BackMarginRow) => setBackMargins(list => [...list.filter(b => !(b.project === row.project && b.round_label === row.round_label && b.sku === row.sku)), ...(row.qty ? [row] : [])]);
   const bmMap = useMemo(() => backMarginByRound(backMargins), [backMargins]);
   const rounds = useMemo(() => byRound(filtered).map(r => {
     const backMargin = bmMap.get(`${r.project}|${r.round}`) ?? 0;
@@ -297,7 +298,7 @@ export const SalesReport: React.FC = () => {
                   {openBM === `${r.project}|${r.round}` && (
                     <tr><td colSpan={14} className="bg-slate-50 px-4 py-3 border-b border-slate-200">
                       <BackMarginEditor project={r.project} round={r.round} records={filtered} info={productInfo} saved={backMargins}
-                        onSaved={row => setBackMargins(list => [...list.filter(b => !(b.project === row.project && b.round_label === row.round_label && b.sku === row.sku)), ...(row.qty ? [row] : [])])} />
+                        onSaved={onBackMargin} />
                     </td></tr>
                   )}
                   </React.Fragment>
@@ -418,7 +419,7 @@ export const SalesReport: React.FC = () => {
       {!loading && tab === 'actual' && <ActualProfitPanel records={records} project={project} />}
       {!loading && tab === 'check' && <StatementCheckPanel records={records} project={project} />}
       {!loading && tab === 'hometax' && <HometaxPanel records={records} project={project} product={productInfo} />}
-      {!loading && tab === 'rounds' && <RoundHistoryPanel records={records} product={productInfo} />}
+      {!loading && tab === 'rounds' && <RoundHistoryPanel records={records} product={productInfo} backMargins={backMargins} onBackMargin={onBackMargin} />}
       {!loading && tab === 'split' && <InvoiceSplitPanel records={records} project={project} />}
 
       {!loading && tab === 'coop' && (

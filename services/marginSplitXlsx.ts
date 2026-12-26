@@ -63,7 +63,7 @@ const cutOf = (l: MarginLine) => (l.margin ?? 0) * (l.supplier === COOP_SUPPLIER
 /** 화면용 묶음별 합계 (엑셀 요약과 같은 값) */
 export const groupTotals = (all: MarginLine[]) => GROUPS.map((name, g) => {
   const ls = all.filter(l => groupOf(l) === g);
-  return { name, items: ls.length, qty: sumBy(ls, l => l.qty), sales: sumBy(ls, l => l.sales), margin: sumBy(ls, l => l.margin ?? 0), cut: sumBy(ls, cutOf) };
+  return { name, items: ls.length, qty: sumBy(ls, l => l.qty), sales: sumBy(ls, l => l.sales), margin: sumBy(ls, l => l.margin ?? 0), cut: sumBy(ls, cutOf), lines: ls };
 });
 
 const COST_NOTE = '매입 단가·택배비·기타비용은 송장.com 제품에 등록된 지금 값이고, 택배비는 1개당 1건으로 계산했습니다.';

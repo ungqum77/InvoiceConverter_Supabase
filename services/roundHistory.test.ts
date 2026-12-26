@@ -1,6 +1,6 @@
 // 실행: node services/roundHistory.test.ts
 import assert from 'node:assert/strict';
-import { dailyLines, recordLines } from './roundHistory.ts';
+import { applyBackMargins, dailyLines, recordLines, totalsBy } from './roundHistory.ts';
 import { groupTotals } from './marginSplitXlsx.ts';
 
 const D = (o: object) => ({ sku: 'A', name: 'A', qty: 2, unit_price: 1000, supplier: '금농', appliance: false, purchase_cost: 700, shipping_cost: 50, other_cost: 10, ...o });
@@ -19,4 +19,12 @@ assert.equal(past[0].qty, 3);
 assert.ok(Math.abs(past.reduce((s, l) => s + (l.margin ?? 0), 0) - 1100) < 1e-6);
 assert.equal(past[2].margin, undefined);
 assert.equal(past[2].appliance, true);
+// 백마진: 여러 단가로 나뉜 제품도 합계에서 딱 그 금액만 빠지고, 매입가를 모르거나 다른 제품은 그대로
+const sumMargin = (ls: typeof past) => ls.reduce((s, l) => s + (l.margin ?? 0), 0);
+const net = applyBackMargins(past, [{ sku: 'A', qty: 2, unit_amount: 50 }, { sku: 'A', qty: 1, unit_amount: 30 }, { sku: 'X', qty: 1, unit_amount: 999 }]);
+assert.ok(Math.abs(sumMargin(past) - sumMargin(net) - 130) < 1e-6);
+assert.equal(net[2].margin, undefined);
+assert.equal(applyBackMargins(past, []), past);
+const bySku = totalsBy(past, 'sku');
+assert.deepEqual(bySku.map(t => [t.key, t.items, t.qty, t.sales]), [['A', 2, 4, 4100], ['X', 1, 1, 1000]]);
 console.log('roundHistory 통과');

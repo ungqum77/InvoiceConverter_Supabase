@@ -2,22 +2,26 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Download, RefreshCw } from 'lucide-react';
 import { Button } from '../components/Button';
 import { SalesRecord } from '../types';
-import { fetchRoundDaily, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
-import { dailyLines, recordLines, RoundDailyTotal } from '../services/roundHistory';
+import { BackMarginRow, fetchRoundDaily, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
+import { applyBackMargins, dailyLines, recordLines, RoundDailyTotal, totalsBy } from '../services/roundHistory';
 import { COOP_CUT, groupTotals, MarginLine, writeMarginXlsx } from '../services/marginSplitXlsx';
+import { roundLabel } from '../services/report';
+import { RoundBackMargin } from './RoundBackMargin';
+import { card, DayLine, num, pct, ProductTable, SupplierBars, td, th, TopList, TotalsTable, won } from './RoundHistoryParts';
 
 /** 키토 회차 기록: 이번 회차는 열 때마다 지금 판매량으로 다시 저장하고, 날짜별 기록과 지난 회차를 보여 준다. */
-const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
-const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : '');
 const diff = (n: number) => (n > 0 ? `+${won(n)}` : won(n));
-const roundNoOf = (r: SalesRecord) => Number(r.round_name?.match(/\d+/)?.[0]) || 0;
+const roundNoIn = (s?: string) => Number(s?.match(/\d+/)?.[0]) || 0;
+const roundNoOf = (r: SalesRecord) => roundNoIn(r.round_name);
 
-export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<string, { coopGroup?: string; category?: string }> }> = ({ records, product }) => {
+export const RoundHistoryPanel: React.FC<{
+  records: SalesRecord[]; product: Map<string, { coopGroup?: string; category?: string }>; backMargins: BackMarginRow[]; onBackMargin: (r: BackMarginRow) => void;
+}> = ({ records, product, backMargins, onBackMargin }) => {
   const [totals, setTotals] = useState<RoundDailyTotal[]>([]);
   const [busy, setBusy] = useState(true);
   const [syncError, setSyncError] = useState('');
   const [picked, setPicked] = useState<{ round: number; date: string } | null>(null);   // date 가 비면 정산 기록
-  const [lines, setLines] = useState<MarginLine[] | null>(null);
+  const [base, setBase] = useState<MarginLine[] | null>(null);   // 백마진을 빼기 전
 
   const kito = useMemo(() => records.filter(r => r.project === 'KITO' && roundNoOf(r)), [records]);
   const daysOf = (round: number) => totals.filter(t => t.round_no === round);   // 최근 날짜가 먼저
@@ -39,26 +43,43 @@ export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<
   useEffect(() => { load(); }, []);
 
   useEffect(() => {
-    setLines(null);
+    setBase(null);
     if (!picked) return;
-    if (!picked.date) { setLines(recordLines(kito.filter(r => roundNoOf(r) === picked.round), product)); return; }
+    if (!picked.date) { setBase(recordLines(kito.filter(r => roundNoOf(r) === picked.round), product)); return; }
     let live = true;
-    fetchRoundDaily(picked.round, picked.date).then(r => { if (live) setLines(dailyLines(r)); }).catch(e => { if (live) setSyncError(e.message); });
+    fetchRoundDaily(picked.round, picked.date).then(r => { if (live) setBase(dailyLines(r)); }).catch(e => { if (live) setSyncError(e.message); });
     return () => { live = false; };
   }, [picked, kito, product]);
 
   const days = picked ? daysOf(picked.round) : [];
   const day = days.find(d => d.snap_date === picked?.date);
-  const groups = useMemo(() => (lines ? groupTotals(lines) : []), [lines]);
-  const total = groups.reduce((a, g) => ({ name: '합계', items: a.items + g.items, qty: a.qty + g.qty, sales: a.sales + g.sales, margin: a.margin + g.margin, cut: a.cut + g.cut }), { name: '합계', items: 0, qty: 0, sales: 0, margin: 0, cut: 0 });
+  // 누적 판매·수익 탭에서 차수별로 적은 백마진('17회 12차')도 같은 회차면 함께 뺀다
+  const back = useMemo(() => backMargins.filter(b => b.project === 'KITO' && roundNoIn(b.round_label) === picked?.round), [backMargins, picked]);
+  const lines = useMemo(() => base && applyBackMargins(base, back), [base, back]);
+  const { groups, suppliers, skus } = useMemo(() => {
+    if (!base || !lines) return { groups: [], suppliers: [], skus: [] };
+    const before = groupTotals(base), beforeSup = new Map(totalsBy(base, 'supplier').map(t => [t.key, t.margin]));
+    return {
+      groups: groupTotals(lines).map((g, i) => ({ ...g, back: before[i].margin - g.margin })),
+      suppliers: totalsBy(lines, 'supplier').map(t => ({ ...t, back: beforeSup.get(t.key)! - t.margin })).sort((a, b) => b.margin - a.margin),
+      skus: totalsBy(lines, 'sku'),
+    };
+  }, [base, lines]);
+  const total = groups.reduce((a, g) => ({ sales: a.sales + g.sales, margin: a.margin + g.margin, back: a.back + g.back }), { sales: 0, margin: 0, back: 0 });
+  const backEntered = back.reduce((s, b) => s + b.qty * b.unit_amount, 0);
+  /** 백마진을 적을 회차 이름: 정산 기록이 있는 회차는 그 제품의 마지막 차수로 적어야 누적 판매·수익 탭에도 나온다 */
+  const labelOf = (sku: string) => {
+    const rec = picked?.date ? undefined : kito.filter(r => roundNoOf(r) === picked?.round && r.product_sku === sku).at(-1);
+    return rec ? roundLabel(rec) : `${picked?.round}회`;
+  };
   const missing = lines?.filter(l => l.margin === undefined).length ?? 0;
 
   const download = async () => {
     try {
       const title = `키토 ${picked!.round}회차${picked!.date ? ` ${picked!.date}` : ''}`;
-      const data = await writeMarginXlsx(lines!, title, picked!.date
+      const data = await writeMarginXlsx(lines!, title, (total.back ? `기타비용에는 백마진 ${won(total.back)}원이 1개당으로 나뉘어 들어 있습니다. ` : '') + (picked!.date
         ? `매입 단가·택배비·기타비용은 ${picked!.date} 에 저장된 값이고, 택배비는 1개당 1건으로 계산했습니다.`
-        : '매입 단가·택배비·기타비용은 정산할 때 저장한 값입니다. 택배비(1개)는 저장된 택배비 합계를 수량으로 나눈 평균입니다.');
+        : '매입 단가·택배비·기타비용은 정산할 때 저장한 값입니다. 택배비(1개)는 저장된 택배비 합계를 수량으로 나눈 평균입니다.'));
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([data as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       a.download = `${title.replace(/\s+/g, '_')}_공급처별_매출마진_축협${COOP_CUT * 100}%감소.xlsx`;
@@ -66,11 +87,6 @@ export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     } catch (e: any) { alert('매출·마진 엑셀을 만들지 못했습니다: ' + e.message); }
   };
-
-  const th = 'px-3 py-2 text-left font-bold whitespace-nowrap';
-  const td = 'px-3 py-2 border-b border-slate-100';
-  const num = `${td} text-right tabular-nums whitespace-nowrap`;
-  const card = 'bg-white rounded-xl border border-slate-200 overflow-x-auto';
 
   return (
     <div className="space-y-5">
@@ -97,7 +113,7 @@ export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<
         <>
           <div className="flex flex-wrap items-end gap-x-8 gap-y-3 bg-white rounded-xl border border-slate-200 p-4">
             <div><div className="text-xs text-slate-500">매출</div><div className="text-2xl font-bold tabular-nums">{won(total.sales)}원</div></div>
-            <div><div className="text-xs text-slate-500">마진 (부가세 내기 전)</div><div className="text-2xl font-bold tabular-nums">{won(total.margin)}원 <span className="text-base text-slate-500">{pct(total.margin, total.sales)}</span></div></div>
+            <div><div className="text-xs text-slate-500">{total.back ? '백마진 뺀 마진' : '마진'} (부가세 내기 전)</div><div className="text-2xl font-bold tabular-nums">{won(total.margin)}원 <span className="text-base text-slate-500">{pct(total.margin, total.sales)}</span></div>{total.back ? <div className="text-xs text-slate-500">마진 {won(total.margin + total.back)}원 − 백마진 {won(total.back)}원</div> : null}</div>
             <div className="text-sm text-slate-500 break-keep">
               {day ? <>{day.snap_date} 기록 · {new Date(day.saved_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 저장{day.round_status === 'closed' ? ' · 마감' : ''}</> : '송장.com 정산 기록'}
             </div>
@@ -106,22 +122,35 @@ export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<
           </div>
           {missing > 0 && <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm break-keep">매입가를 모르는 {missing}줄은 매출에만 들어가고 마진에서는 빠졌습니다.</div>}
 
-          <div className={card}>
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-slate-500"><tr>{['구분', '품목 수', '수량', '매출', '마진', '마진율', `가상 마진 (축협 ${COOP_CUT * 100}% 감소)`].map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
-              <tbody>{[...groups, total].map(g => (
-                <tr key={g.name} className={g.name === '합계' ? 'font-bold bg-slate-50' : ''}>
-                  <td className={`${td} whitespace-nowrap`}>{g.name}</td><td className={num}>{won(g.items)}</td><td className={num}>{won(g.qty)}</td><td className={num}>{won(g.sales)}</td>
-                  <td className={num}>{won(g.margin)}</td><td className={num}>{pct(g.margin, g.sales)}</td><td className={num}>{won(g.cut)}</td>
-                </tr>))}</tbody>
-            </table>
+          {Math.abs(backEntered - total.back) > 1 && <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm break-keep">적어 둔 백마진 {won(backEntered)}원 가운데 {won(backEntered - total.back)}원은 이 기록에 없거나 매입가를 모르는 제품이라 빼지 못했습니다.</div>}
+
+          <RoundBackMargin key={picked.round} rows={back} lines={base!} labelOf={labelOf} onSaved={onBackMargin} />
+
+          <TotalsTable title="구분" rows={groups} cutLabel={`가상 마진 (축협 ${COOP_CUT * 100}% 감소)`} />
+
+          <div className="grid md:grid-cols-2 gap-5">
+            <TopList title="마진을 가장 많이 남긴 제품" items={[...skus].sort((a, b) => b.margin - a.margin).slice(0, 5).map(t => ({ name: t.name, main: `${won(t.margin)}원`, sub: `${won(t.qty)}개 · 마진율 ${pct(t.margin, t.sales)}` }))} />
+            <TopList title="가장 많이 팔린 제품" items={[...skus].sort((a, b) => b.qty - a.qty).slice(0, 5).map(t => ({ name: t.name, main: `${won(t.qty)}개`, sub: `매출 ${won(t.sales)}원` }))} />
           </div>
+
+          <div className="grid lg:grid-cols-2 gap-5">
+            <SupplierBars title="공급처별 마진" data={suppliers.map(s => ({ name: s.name, value: s.margin, label: `${won(s.margin / 10000)}만 · ${pct(s.margin, s.sales)}` }))} />
+            <SupplierBars title="공급처별 매출" data={suppliers.map(s => ({ name: s.name, value: s.sales, label: `${won(s.sales / 10000)}만` }))} />
+          </div>
+          <TotalsTable title="공급처" rows={suppliers} />
+
+          {days.length > 1 && (
+            <div className="grid lg:grid-cols-2 gap-5">
+              <DayLine title="날짜별 누적 매출" data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.sales }))} />
+              <DayLine title="날짜별 누적 마진 (백마진 빼기 전)" data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.margin }))} />
+            </div>
+          )}
 
           {days.length > 0 && (
             <div className={card}>
               <div className="px-3 py-2 font-bold text-sm">날짜별 기록 <span className="font-normal text-slate-500">날짜를 누르면 그날 값을 봅니다. 괄호는 바로 앞 기록에서 늘어난 만큼입니다.</span></div>
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-slate-500"><tr>{['날짜', '수량', '매출', '마진'].map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+                <thead className="bg-slate-50 text-slate-500"><tr>{['날짜', '수량', '매출', back.length ? '마진 (백마진 빼기 전)' : '마진'].map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
                 <tbody>{days.map((d, i) => {
                   const prev = days[i + 1];
                   const cell = (k: 'qty' | 'sales' | 'margin') => <td className={num}>{won(d[k])}{prev && <span className="ml-1 text-xs text-slate-500">({diff(d[k] - prev[k])})</span>}</td>;
@@ -137,15 +166,7 @@ export const RoundHistoryPanel: React.FC<{ records: SalesRecord[]; product: Map<
 
           <details className={card}>
             <summary className="cursor-pointer px-3 py-2 font-bold text-sm">제품별로 보기 ({lines.length}줄)</summary>
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 text-slate-500"><tr>{['공급처', 'SKU', '제품명', '수량', '판매 단가', '매입 단가', '매출', '마진', '마진율'].map((h, i) => <th key={h} className={`${th} ${i > 2 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
-              <tbody>{[...lines].sort((a, b) => b.sales - a.sales).map((l, i) => (
-                <tr key={i}>
-                  <td className={`${td} whitespace-nowrap`}>{l.supplier}</td><td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td><td className={`${td} break-keep min-w-[200px]`}>{l.name}</td>
-                  <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.unit)}</td><td className={num}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{won(l.sales)}</td>
-                  <td className={num}>{l.margin === undefined ? '' : won(l.margin)}</td><td className={num}>{l.margin === undefined ? '' : pct(l.margin, l.sales)}</td>
-                </tr>))}</tbody>
-            </table>
+            <ProductTable lines={lines} />
           </details>
         </>
       )}

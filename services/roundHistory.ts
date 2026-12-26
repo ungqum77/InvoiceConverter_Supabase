@@ -10,6 +10,26 @@ const withMargin = (l: Omit<MarginLine, 'sales' | 'margin'>): MarginLine => ({
   ...l, sales: l.qty * l.unit, margin: l.cost === undefined ? undefined : l.qty * (l.unit - l.cost - l.ship - l.other),
 });
 
+/** 백마진을 제품의 1개당 기타비용에 나눠 넣는다 → 화면·엑셀의 마진이 모두 백마진을 뺀 값이 된다 */
+export const applyBackMargins = (lines: MarginLine[], back: { sku: string; qty: number; unit_amount: number }[]): MarginLine[] => {
+  if (!back.length) return lines;
+  const amount = new Map<string, number>(), sold = new Map<string, number>();
+  for (const b of back) amount.set(b.sku, (amount.get(b.sku) ?? 0) + b.qty * b.unit_amount);
+  for (const l of lines) if (l.cost !== undefined) sold.set(l.sku, (sold.get(l.sku) ?? 0) + l.qty);
+  return lines.map(l => (l.cost !== undefined && amount.has(l.sku) ? withMargin({ ...l, other: l.other + amount.get(l.sku)! / sold.get(l.sku)! }) : l));
+};
+
+/** 공급처별(key = supplier) 또는 제품별(key = sku) 합계 */
+export const totalsBy = (lines: MarginLine[], key: 'supplier' | 'sku') => {
+  const map = new Map<string, { key: string; name: string; items: number; qty: number; sales: number; margin: number; lines: MarginLine[] }>();
+  for (const l of lines) {
+    const t = map.get(l[key]) ?? { key: l[key], name: key === 'sku' ? l.name : l.supplier, items: 0, qty: 0, sales: 0, margin: 0, lines: [] };
+    t.items++; t.qty += l.qty; t.sales += l.sales; t.margin += l.margin ?? 0; t.lines.push(l);
+    map.set(l[key], t);
+  }
+  return [...map.values()];
+};
+
 export const dailyLines = (rows: RoundDailyRow[]): MarginLine[] => rows.map(r => withMargin({
   supplier: r.supplier || '발주처 없음', appliance: r.appliance, sku: r.sku, name: r.name, qty: r.qty,
   unit: r.unit_price, cost: r.purchase_cost ?? undefined, ship: r.shipping_cost, other: r.other_cost,
