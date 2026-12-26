@@ -17,7 +17,8 @@ const NAESEO = '내서농협';
 const GROUPS = ['전자제품(축협+내서)', '축협 그외', '금농', '그외'];
 const groupOf = (l: MarginLine) => (l.appliance && (l.supplier === COOP_SUPPLIER || l.supplier === NAESEO) ? 0 : l.supplier === COOP_SUPPLIER ? 1 : l.supplier === '금농' ? 2 : 3);
 
-export interface MarginLine { supplier: string; appliance: boolean; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
+/** refund: 매출 가운데 백마진으로 돌려준 돈. back: 백마진 줄 (part = 같은 제품의 보통 줄이 따로 있어 품목 수에 다시 세지 않는다) */
+export interface MarginLine { refund?: number; back?: 'part' | 'all'; supplier: string; appliance: boolean; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
 
 /** 공급처는 정산 공급처 이력(그 날짜)이 먼저, 없으면 제품의 공급처. 매입가가 없으면 마진을 비운다 (0원으로 계산하지 않는다) */
 export const marginLines = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Product | undefined, history: SupplierHistoryEntry[], date: string): MarginLine[] =>
@@ -60,10 +61,11 @@ const ratio = (a: number, b: number): number | '' => (b ? a / b : '');
 const sumBy = (ls: MarginLine[], f: (l: MarginLine) => number) => ls.reduce((s, l) => s + f(l), 0);
 const cutOf = (l: MarginLine) => (l.margin ?? 0) * (l.supplier === COOP_SUPPLIER ? 1 - COOP_CUT : 1);
 
+export const countItems = (ls: MarginLine[]) => ls.filter(l => l.back !== 'part').length;
 /** 화면용 묶음별 합계 (엑셀 요약과 같은 값) */
 export const groupTotals = (all: MarginLine[]) => GROUPS.map((name, g) => {
   const ls = all.filter(l => groupOf(l) === g);
-  return { name, items: ls.length, qty: sumBy(ls, l => l.qty), sales: sumBy(ls, l => l.sales), margin: sumBy(ls, l => l.margin ?? 0), cut: sumBy(ls, cutOf), lines: ls };
+  return { name, items: countItems(ls), qty: sumBy(ls, l => l.qty), sales: sumBy(ls, l => l.sales), refund: sumBy(ls, l => l.refund ?? 0), margin: sumBy(ls, l => l.margin ?? 0), cut: sumBy(ls, cutOf), lines: ls };
 });
 
 const COST_NOTE = '매입 단가·택배비·기타비용은 송장.com 제품에 등록된 지금 값이고, 택배비는 1개당 1건으로 계산했습니다.';
@@ -113,8 +115,8 @@ export const marginSheets = (all: MarginLine[], title: string, costNote = COST_N
       ['축협 마진 줄이는 비율', COOP_CUT, '노란 칸을 바꾸면 전체가 다시 계산됩니다'],
       [],
       ['구분', '품목 수', '수량', '매출', '원래 마진', '가상 마진', '줄어든 금액', '가상 마진율'],
-      ...groups.map((ls, g) => summaryRow(GROUPS[g], ls, g + 5, (col, v) => ({ f: `SUMIF('${GROUPS[g]}'!$B:$B,"?*",'${GROUPS[g]}'!$${source[col]}:$${source[col]})`, v }), ls.length)),
-      summaryRow('합계', all, totalRow, (col, v) => ({ f: `SUM(${col}5:${col}${totalRow - 1})`, v }), { f: `SUM(B5:B${totalRow - 1})`, v: all.length }),
+      ...groups.map((ls, g) => summaryRow(GROUPS[g], ls, g + 5, (col, v) => ({ f: `SUMIF('${GROUPS[g]}'!$B:$B,"?*",'${GROUPS[g]}'!$${source[col]}:$${source[col]})`, v }), countItems(ls))),
+      summaryRow('합계', all, totalRow, (col, v) => ({ f: `SUM(${col}5:${col}${totalRow - 1})`, v }), { f: `SUM(B5:B${totalRow - 1})`, v: countItems(all) }),
       [],
       [`비율은 ${COOP_SUPPLIER} 제품에만 적용했습니다. ${NAESEO} 제품은 원래 마진 그대로입니다.`],
       ['마진 = 매출 − 매입 − 택배비 − 기타비용(마켓수수료 포함). 부가세를 내기 전 금액입니다.'],

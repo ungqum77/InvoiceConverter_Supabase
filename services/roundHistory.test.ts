@@ -25,11 +25,17 @@ const net = applyBackMargins(past, [{ sku: 'A', qty: 2, unit_amount: 50 }, { sku
 assert.ok(Math.abs(sumMargin(past) - sumMargin(net) - 130) < 1e-6);
 assert.equal(net[2].margin, undefined);
 assert.deepEqual(applyBackMargins(past, []), past);
-// 전액을 돌려준 제품(한돈 구이세트 140개): 물건을 안 보냈으므로 수량·매출·매입이 함께 빠지고 1개당 손익은 0
+// 전액을 돌려준 제품(한돈 구이세트 140개): 매출은 계산서 그대로, 140개의 마진만 0. 품목 수는 늘지 않는다
 const pork = dailyLines([D({ sku: 'P', qty: 152, unit_price: 85000, purchase_cost: 55000, shipping_cost: 0, other_cost: 0 })]);
-const full = applyBackMargins(pork, [{ sku: 'P', qty: 140, unit_amount: 85000 }])[0];
-assert.deepEqual([full.qty, full.sales, full.margin], [12, 1020000, 360000]);
-assert.equal(applyBackMargins(pork, [{ sku: 'P', qty: 999, unit_amount: 85000 }])[0].qty, 0);   // 판 것보다 많이 빼지 않는다
+const [porkTotal] = totalsBy(applyBackMargins(pork, [{ sku: 'P', qty: 140, unit_amount: 85000 }]), 'sku');
+assert.deepEqual([porkTotal.items, porkTotal.qty, porkTotal.sales, porkTotal.refund, porkTotal.margin], [1, 152, 12920000, 11900000, 360000]);
+// 판 것보다 많이 적어도 판 만큼만, 두 번 적어도 이미 뺀 것은 다시 빼지 않는다
+const all = applyBackMargins(pork, [{ sku: 'P', qty: 100, unit_amount: 85000 }, { sku: 'P', qty: 999, unit_amount: 85000 }]);
+assert.deepEqual([all.reduce((s, l) => s + l.qty, 0), all.reduce((s, l) => s + l.refund!, 0), sumMargin(all)], [152, 12920000, 0]);
+assert.equal(totalsBy(all, 'sku')[0].items, 1);
+// 일부만 돌려주면 그 금액만 빠진다
+const partly = applyBackMargins(pork, [{ sku: 'P', qty: 10, unit_amount: 1000 }])[0];
+assert.deepEqual([partly.sales, Math.round(partly.refund!), Math.round(partly.margin!)], [12920000, 10000, 4550000]);
 // 누적 탭: 전액이면 1개당 수익만, 일부면 적은 금액 그대로, 정산 기록이 없으면 그대로
 const rec = [R({ project: 'KITO', round_name: '17회', product_sku: 'P', quantity: 434, unit_sales_price: 85000, unit_purchase_cost: 55000, total_shipping_cost: 0, net_profit: 1 })];
 const B = (o: object) => ({ project: 'KITO', round_label: '17회 11차', sku: 'P', qty: 410, unit_amount: 85000, ...o });

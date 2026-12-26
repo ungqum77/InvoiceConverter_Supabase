@@ -37,7 +37,7 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
           </button>
         </th>))}</tr></thead>
       <tbody>{sorted.map((l, i) => (
-        <tr key={i}>
+        <tr key={i} className={l.back ? 'text-blue-700' : ''}>
           <td className={`${td} whitespace-nowrap`}>{l.supplier}</td><td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td><td className={`${td} break-keep min-w-[200px]`}>{l.name}</td>
           <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.unit)}</td><td className={num}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{won(l.sales)}</td>
           <td className={num}>{l.margin === undefined ? '' : won(l.margin)}</td><td className={num}>{l.margin === undefined ? '' : pct(l.margin, l.sales)}</td>
@@ -47,7 +47,7 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
 };
 
 /** margin 은 백마진을 뺀 값, back 은 백마진 때문에 줄어든 마진 */
-export interface TotalRow { name: string; items: number; qty: number; sales: number; margin: number; back: number; cut?: number; lines: MarginLine[] }
+export interface TotalRow { name: string; items: number; qty: number; sales: number; refund: number; margin: number; back: number; cut?: number; lines: MarginLine[] }
 
 /** 합계표: 이름을 누르면 그 안의 제품이 펼쳐진다 */
 export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?: string }> = ({ title, rows, cutLabel }) => {
@@ -55,7 +55,7 @@ export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?:
   const add = (f: (r: TotalRow) => number) => rows.reduce((s, r) => s + f(r), 0);
   const hasBack = rows.some(r => r.back);
   const cells = (r: Omit<TotalRow, 'name' | 'lines'>) => <>
-    <td className={num}>{won(r.items)}</td><td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td>
+    <td className={num}>{won(r.items)}</td><td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}{r.refund ? <span className="block text-xs font-bold text-blue-700">(백마진 제외 {won(r.sales - r.refund)})</span> : null}</td>
     {hasBack && <><td className={num}>{won(r.margin + r.back)}</td><td className={num}>{r.back ? `-${won(r.back)}` : ''}</td></>}
     <td className={num}>{won(r.margin)}</td><td className={num}>{pct(r.margin, r.sales)}</td>{cutLabel && <td className={num}>{won(r.cut ?? 0)}</td>}
   </>;
@@ -79,7 +79,7 @@ export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?:
                 {on && <tr><td colSpan={heads.length} className="p-0 pl-4 bg-blue-50 border-b-2 border-blue-200"><ProductTable lines={r.lines} /></td></tr>}
               </React.Fragment>);
           })}
-          <tr className="font-bold bg-slate-50"><td className={td}>합계</td>{cells({ items: add(r => r.items), qty: add(r => r.qty), sales: add(r => r.sales), margin: add(r => r.margin), back: add(r => r.back), cut: add(r => r.cut ?? 0) })}</tr>
+          <tr className="font-bold bg-slate-50"><td className={td}>합계</td>{cells({ items: add(r => r.items), qty: add(r => r.qty), sales: add(r => r.sales), refund: add(r => r.refund), margin: add(r => r.margin), back: add(r => r.back), cut: add(r => r.cut ?? 0) })}</tr>
         </tbody>
       </table>
     </div>

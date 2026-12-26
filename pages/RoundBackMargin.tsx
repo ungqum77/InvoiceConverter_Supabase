@@ -4,7 +4,7 @@ import { BackMarginRow, saveBackMargin } from '../services/dbService';
 import { MarginLine } from '../services/marginSplitXlsx';
 import { won } from './RoundHistoryParts';
 
-/** 백마진 입력. 공급가격 전액을 돌려주면 물건을 안 보낸 것으로 보고 수량째 빼고, 일부면 그 금액만 뺀다 (applyBackMargins). */
+/** 백마진 입력. 공급가격 전액을 돌려주면 물건을 안 보낸 것으로 보고 그 갯수의 마진을 0 으로, 일부면 그 금액만 뺀다 (applyBackMargins). */
 export const RoundBackMargin: React.FC<{
   rows: BackMarginRow[]; lines: MarginLine[]; labelOf: (sku: string) => string; onSaved: (r: BackMarginRow) => void;
 }> = ({ rows, lines, labelOf, onSaved }) => {
@@ -40,7 +40,7 @@ export const RoundBackMargin: React.FC<{
   const box = 'border border-slate-300 rounded-lg px-2 py-1.5 text-sm';
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-      <div className="text-sm break-keep"><b>백마진 빼기</b> <span className="text-slate-500">물건은 안 보내고 받은 돈만 돌려준 제품과 갯수를 적습니다. 그 갯수는 <b>수량·매출·매입·마진에서 모두 빠집니다.</b> 물건을 보내고 일부만 돌려줬으면 돌려준 금액을 공급가격보다 적게 고쳐 적으세요. 그 금액만 마진에서 뺍니다.</span></div>
+      <div className="text-sm break-keep"><b>백마진 빼기</b> <span className="text-slate-500">물건은 안 보내고 받은 돈만 돌려준 제품과 갯수를 적습니다. 매출은 그대로 두고 <b>그 갯수의 마진만 0원</b>이 됩니다. 물건을 보내고 일부만 돌려줬으면 돌려준 금액을 공급가격보다 적게 고쳐 적으세요. 그 금액만 마진에서 뺍니다.</span></div>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-600 flex-1 min-w-[min(100%,260px)]">제품
           <select value={sku} onChange={e => choose(e.target.value)} className={`${box} block w-full mt-1`}>

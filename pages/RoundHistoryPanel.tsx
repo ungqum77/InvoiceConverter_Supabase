@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { SalesRecord } from '../types';
 import { BackMarginRow, fetchRoundDaily, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
 import { applyBackMargins, dailyLines, recordLines, RoundDailyTotal, roundNoIn, totalsBy } from '../services/roundHistory';
-import { COOP_CUT, groupTotals, MarginLine, writeMarginXlsx } from '../services/marginSplitXlsx';
+import { COOP_CUT, countItems, groupTotals, MarginLine, writeMarginXlsx } from '../services/marginSplitXlsx';
 import { roundLabel } from '../services/report';
 import { RoundBackMargin } from './RoundBackMargin';
 import { card, DayLine, num, pct, ProductTable, SupplierBars, td, th, TopList, TotalsTable, won } from './RoundHistoryParts';
@@ -64,8 +64,7 @@ export const RoundHistoryPanel: React.FC<{
       skus: totalsBy(lines, 'sku'),
     };
   }, [base, lines]);
-  const total = groups.reduce((a, g) => ({ qty: a.qty + g.qty, sales: a.sales + g.sales, margin: a.margin + g.margin, back: a.back + g.back }), { qty: 0, sales: 0, margin: 0, back: 0 });
-  const invoice = (base ?? []).reduce((a, l) => ({ qty: a.qty + l.qty, sales: a.sales + l.sales }), { qty: 0, sales: 0 });   // 백마진을 빼기 전 = 계산서
+  const total = groups.reduce((a, g) => ({ refund: a.refund + g.refund, sales: a.sales + g.sales, margin: a.margin + g.margin, back: a.back + g.back }), { refund: 0, sales: 0, margin: 0, back: 0 });
   const over = [...new Set(back.map(b => b.sku))].map(sku => ({ sku, entered: back.reduce((s, b) => s + (b.sku === sku ? b.qty : 0), 0), sold: (base ?? []).reduce((s, l) => s + (l.sku === sku ? l.qty : 0), 0) })).filter(o => o.entered > o.sold);
   /** 백마진을 적을 회차 이름: 정산 기록이 있는 회차는 그 제품의 마지막 차수로 적어야 누적 판매·수익 탭에도 나온다 */
   const labelOf = (sku: string) => {
@@ -77,7 +76,7 @@ export const RoundHistoryPanel: React.FC<{
   const download = async () => {
     try {
       const title = `키토 ${picked!.round}회차${picked!.date ? ` ${picked!.date}` : ''}`;
-      const data = await writeMarginXlsx(lines!, title, (back.length ? `백마진을 뺀 값입니다: 전액 돌려준 제품은 수량·매출에서 빠졌습니다 (빼기 전 ${won(invoice.qty)}개, 매출 ${won(invoice.sales)}원, 마진 ${won(total.margin + total.back)}원). ` : '') + (picked!.date
+      const data = await writeMarginXlsx(lines!, title, (total.refund ? `매출은 계산서 금액 그대로입니다. 백마진으로 돌려준 ${won(total.refund)}원을 제외한 매출은 ${won(total.sales - total.refund)}원입니다. 전액 돌려준 갯수는 '(백마진)' 줄로 나눴고, 매입 0원에 돌려준 돈을 기타비용으로 넣어 마진이 0원입니다. ` : '') + (picked!.date
         ? `매입 단가·택배비·기타비용은 ${picked!.date} 에 저장된 값이고, 택배비는 1개당 1건으로 계산했습니다.`
         : '매입 단가·택배비·기타비용은 정산할 때 저장한 값입니다. 택배비(1개)는 저장된 택배비 합계를 수량으로 나눈 평균입니다.'));
       const a = document.createElement('a');
@@ -112,7 +111,7 @@ export const RoundHistoryPanel: React.FC<{
       {picked && lines && (
         <>
           <div className="flex flex-wrap items-end gap-x-8 gap-y-3 bg-white rounded-xl border border-slate-200 p-4">
-            <div><div className="text-xs text-slate-500">{total.sales < invoice.sales ? '백마진 뺀 매출' : '매출'}</div><div className="text-2xl font-bold tabular-nums">{won(total.sales)}원</div>{total.sales < invoice.sales ? <div className="text-xs text-slate-500">계산서 매출 {won(invoice.sales)}원 − 돌려준 {won(invoice.qty - total.qty)}개 {won(invoice.sales - total.sales)}원</div> : null}</div>
+            <div><div className="text-xs text-slate-500">매출</div><div className="text-2xl font-bold tabular-nums">{won(total.sales)}원</div>{total.refund ? <div className="text-sm font-bold text-blue-700 tabular-nums">(백마진 제외 {won(total.sales - total.refund)}원)</div> : null}</div>
             <div><div className="text-xs text-slate-500">{total.back ? '백마진 뺀 마진' : '마진'} (부가세 내기 전)</div><div className="text-2xl font-bold tabular-nums">{won(total.margin)}원 <span className="text-base text-slate-500">{pct(total.margin, total.sales)}</span></div>{total.back ? <div className="text-xs text-slate-500">빼기 전 {won(total.margin + total.back)}원 − 백마진 제품의 마진 {won(total.back)}원</div> : null}</div>
             <div className="text-sm text-slate-500 break-keep">
               {day ? <>{day.snap_date} 기록 · {new Date(day.saved_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 저장{day.round_status === 'closed' ? ' · 마감' : ''}</> : '송장.com 정산 기록'}
@@ -165,7 +164,7 @@ export const RoundHistoryPanel: React.FC<{
           )}
 
           <details className={card}>
-            <summary className="cursor-pointer px-3 py-2 font-bold text-sm">제품별로 보기 ({lines.length}줄)</summary>
+            <summary className="cursor-pointer px-3 py-2 font-bold text-sm">제품별로 보기 ({countItems(lines)}개)</summary>
             <ProductTable lines={lines} />
           </details>
         </>
