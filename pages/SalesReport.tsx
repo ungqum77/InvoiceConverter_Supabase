@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { HometaxPanel } from './HometaxPanel';
 import { InvoiceSplitPanel } from './InvoiceSplitPanel';
 import { RoundHistoryPanel } from './RoundHistoryPanel';
+import { SupplierChecks } from './SupplierChecks';
 import { ReportTabGuide, Tab } from './ReportTabGuide';
 import { StatementCheckPanel } from './StatementCheckPanel';
 import { ActualProfitPanel } from './ActualProfitPanel';
@@ -15,7 +16,7 @@ import { fetchRoundSalesRecords, fetchProducts, deleteSalesRecords, fetchBackMar
 import { PROJECT_LABEL, Project } from '../services/project';
 import { backMarginLosses } from '../services/roundHistory';
 import {
-  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound, COOP_SUPPLIER, coopGroupOf, APPLIANCE,
+  byRound, byProduct, bySupplier, supplierOf, roundLabel, coopRows, coopGroupTotals, coopMonthly, coopItems, NO_GROUP, backMarginByRound, supplierGroup, coopGroupOf, APPLIANCE,
 } from '../services/report';
 import { writeCoopReportXlsx } from '../services/coopReportXlsx';
 
@@ -41,7 +42,7 @@ const SalesBars: React.FC<{ data: { name: string; qty: number; sales: number; ap
       margin={{ left: 4, right: data.some(d => d.appliance) ? 290 : 150, top: 4, bottom: 4 }}>
       <CartesianGrid horizontal={false} strokeDasharray="3 3" />
       <XAxis type="number" tickFormatter={v => `${Math.round(v / 10000).toLocaleString()}만`} tick={{ fontSize: 11 }} />
-      <YAxis type="category" dataKey="name" width={150} interval={0} tick={{ fontSize: 11 }} tickFormatter={v => cut(String(v))} />
+      <YAxis type="category" dataKey="name" width={150} interval={0} tick={{ fontSize: 11 }} tickFormatter={v => cut(String(v).replace(/^창원시축산농협\((\d)\) /, '축협($1) '))} />
       <Tooltip formatter={(v: number, _n, item: any) => [`${salesText(v, item.payload.appliance)} · ${won(item.payload.qty)}개`, '매출']} />
       <Bar dataKey="sales" name="매출" barSize={14} radius={[0, 4, 4, 0]} cursor={onPick ? 'pointer' : undefined}
         onClick={(d: any) => onPick?.(d?.payload?.name ?? d?.name)}>
@@ -127,31 +128,38 @@ export const SalesReport: React.FC = () => {
 
   const filtered = useMemo(() => records.filter(r => project === 'ALL' || r.project === project), [records, project]);
   const onBackMargin = (row: BackMarginRow) => setBackMargins(list => [...list.filter(b => !(b.project === row.project && b.round_label === row.round_label && b.sku === row.sku)), ...(row.qty ? [row] : [])]);
-  const bmMap = useMemo(() => backMarginByRound(backMarginLosses(records, backMargins)), [records, backMargins]);
-  const rounds = useMemo(() => byRound(filtered).map(r => {
-    const backMargin = bmMap.get(`${r.project}|${r.round}`) ?? 0;
-    return { ...r, backMargin, net: r.profit - backMargin };
-  }), [filtered, bmMap]);
-  const products = useMemo(() => byProduct(filtered), [filtered]);
+  // 누적 판매·수익: 체크한 업체만 (체크가 없으면 전체). 축협 보고서 등 다른 탭에는 영향이 없다
+  const [picked, setPicked] = useState<string[]>([]);
+  // 축협은 (1) 가전제품 / (2) 가전제품 외 로 나눈 이름을 업체로 쓴다
+  const groupName = useCallback((supplier: string, sku: string) => supplierGroup(supplier, coopGroupOf(productInfo.get(sku.trim().toUpperCase())) === APPLIANCE), [productInfo]);
+  const named = useMemo(() => filtered.map(r => ({ ...r, settle_supplier: groupName(supplierOf(r), r.product_sku) })), [filtered, groupName]);
+  const supplierNames = useMemo(() => bySupplier(named).map(s => s.name), [named]);
+  const sumRecs = useMemo(() => named.filter(r => !picked.length || picked.includes(r.settle_supplier)), [named, picked]);
+  const rounds = useMemo(() => {
+    const bms = backMarginLosses(records, backMargins).filter(b => !picked.length || picked.includes(groupName(b.supplier, b.sku)));
+    const loss = backMarginByRound(bms), refunds = backMarginByRound(bms.map(b => ({ ...b, qty: 1, unit_amount: b.refund })));
+    return byRound(sumRecs).map(r => {
+      const key = `${r.project}|${r.round}`, backMargin = loss.get(key) ?? 0;
+      return { ...r, backMargin, refund: refunds.get(key) ?? 0, net: r.profit - backMargin };
+    });
+  }, [records, backMargins, sumRecs, picked, groupName]);
+  const products = useMemo(() => byProduct(sumRecs), [sumRecs]);
   const total = useMemo(() => rounds.reduce((a, r) => ({
     qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping,
-    other: a.other + r.other, profit: a.profit + r.profit, missing: a.missing + r.missing, backMargin: a.backMargin + r.backMargin, net: a.net + r.net,
-  }), { qty: 0, sales: 0, purchase: 0, shipping: 0, other: 0, profit: 0, missing: 0, backMargin: 0, net: 0 }), [rounds]);
+    other: a.other + r.other, profit: a.profit + r.profit, missing: a.missing + r.missing, backMargin: a.backMargin + r.backMargin, refund: a.refund + r.refund, net: a.net + r.net,
+  }), { qty: 0, sales: 0, purchase: 0, shipping: 0, other: 0, profit: 0, missing: 0, backMargin: 0, refund: 0, net: 0 }), [rounds]);
   const chart = rounds.map(r => ({ name: `${PROJECT_LABEL[r.project as Project] ?? r.project} ${r.round}`, 매출: r.sales, 순수익: r.net }));
 
   // ── 축협
   const roundOptions = useMemo(() => [...new Set(filtered.map(r => `${r.project}|${roundLabel(r)}`))], [filtered]);
 
   // ── 업체·제품별 판매
-  const drillRecs = useMemo(() => filtered.filter(r => !drillRound || `${r.project}|${roundLabel(r)}` === drillRound), [filtered, drillRound]);
-  // 축협 전자제품: 단가표 축협 품목군이 가전제품 (없으면 K2 카테고리 가전제품)
-  const isAppliance = useCallback((r: SalesRecord) => supplierOf(r) === COOP_SUPPLIER && coopGroupOf(productInfo.get(r.product_sku.trim().toUpperCase())) === APPLIANCE, [productInfo]);
-  const supplierSales = useMemo(() => bySupplier(drillRecs, isAppliance), [drillRecs, isAppliance]);
+  const drillRecs = useMemo(() => sumRecs.filter(r => !drillRound || `${r.project}|${roundLabel(r)}` === drillRound), [sumRecs, drillRound]);
+  const supplierSales = useMemo(() => bySupplier(drillRecs), [drillRecs]);
   const supRecs = useMemo(() => drillRecs.filter(r => !drillSupplier || supplierOf(r) === drillSupplier), [drillRecs, drillSupplier]);
   const drillProducts = useMemo(() => byProduct(supRecs).sort((a, b) => b.sales - a.sales), [supRecs]);
   // 고른 범위(회차·업체)의 판매액·수익, 업체를 고르면 회차별로도
   const supRounds = useMemo(() => byRound(supRecs), [supRecs]);
-  const supAppliance = supRecs.reduce((a, r) => a + (r.round_name && isAppliance(r) ? r.total_sales_amount : 0), 0);
   const supTotal = supRounds.reduce((a, r) => ({ qty: a.qty + r.qty, sales: a.sales + r.sales, purchase: a.purchase + r.purchase, shipping: a.shipping + r.shipping, profit: a.profit + r.profit, missing: a.missing + r.missing }),
     { qty: 0, sales: 0, purchase: 0, shipping: 0, profit: 0, missing: 0 });
   // 표만 정렬한다 (그래프는 늘 매출 순)
@@ -185,13 +193,13 @@ export const SalesReport: React.FC = () => {
 
   const downloadSum = () => saveBook([
     ['회차별', [...rounds.map(r => ({
-      '프로젝트': PROJECT_LABEL[r.project as Project] ?? r.project, '회차': r.round, '날짜': r.firstDate, '수량': r.qty, '매출': r.sales,
+      '프로젝트': PROJECT_LABEL[r.project as Project] ?? r.project, '회차': r.round, '날짜': r.firstDate, '수량': r.qty, '매출': r.sales, '백마진 제외 매출': r.sales - r.refund,
       '구매비용': r.purchase, '택배비': r.shipping, '수수료·기타': r.other, '수익': r.profit, '백마진': r.backMargin, '순수익': r.net, '순수익률': pct(r.net, r.sales), '수익 빠진 줄': r.missing || '',
-    })), { '프로젝트': '합계', '수량': total.qty, '매출': total.sales, '구매비용': total.purchase, '택배비': total.shipping, '수수료·기타': total.other, '수익': total.profit, '백마진': total.backMargin, '순수익': total.net, '순수익률': pct(total.net, total.sales), '수익 빠진 줄': total.missing || '' }]],
+    })), { '프로젝트': '합계', '수량': total.qty, '매출': total.sales, '백마진 제외 매출': total.sales - total.refund, '구매비용': total.purchase, '택배비': total.shipping, '수수료·기타': total.other, '수익': total.profit, '백마진': total.backMargin, '순수익': total.net, '순수익률': pct(total.net, total.sales), '수익 빠진 줄': total.missing || '' }]],
     ['제품별', products.map(p => ({
       '프로젝트': PROJECT_LABEL[p.project as Project] ?? p.project, 'SKU': p.sku, '제품명': p.name, '누적 수량': p.qty, '매출': p.sales, '수익': p.profit, '수익 빠진 줄': p.missing || '',
     }))],
-  ], `누적판매수익_${project === 'ALL' ? '전체' : PROJECT_LABEL[project]}_${today()}.xlsx`);
+  ], `누적판매수익_${project === 'ALL' ? '전체' : PROJECT_LABEL[project]}${picked.length ? `_업체${picked.length}곳` : ''}_${today()}.xlsx`);
 
   // 축협에 내는 발주 보고서 (A4 한 장, 결재란): 판매가·매출·수익은 담지 않는다
   const downloadCoop = async () => {
@@ -224,7 +232,7 @@ export const SalesReport: React.FC = () => {
         ))}
         <span className="mx-2 h-6 w-px bg-slate-200" />
         {(['ALL', 'KITO', 'DAON'] as ProjectFilter[]).map(f => (
-          <button key={f} onClick={() => { setProject(f); setCoopRound(''); setDrillRound(''); setDrillSupplier(''); }}
+          <button key={f} onClick={() => { setProject(f); setPicked([]); setCoopRound(''); setDrillRound(''); setDrillSupplier(''); }}
             className={`px-3 py-1.5 rounded-lg text-sm font-bold border ${project === f ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>
             {f === 'ALL' ? '전체' : PROJECT_LABEL[f]}
           </button>
@@ -237,12 +245,14 @@ export const SalesReport: React.FC = () => {
 
       {!loading && tab === 'sum' && (
         <div className="space-y-6">
+          <SupplierChecks names={supplierNames} checked={picked} onChange={names => { setPicked(names); setDrillSupplier(''); }} />
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
             {[['판매 수량', `${won(total.qty)}개`], ['매출', `${won(total.sales)}원`], ['구매비용', `${won(total.purchase)}원`],
               ['택배비', `${won(total.shipping)}원`], ['수익', `${won(total.profit)}원 (${pct(total.profit, total.sales)})`],
               ['백마진', `${won(total.backMargin)}원`], ['순수익', `${won(total.net)}원 (${pct(total.net, total.sales)})`]].map(([k, v]) => (
               <div key={k} className="bg-white rounded-xl border border-slate-200 p-4 min-w-0">
                 <div className="text-xs text-slate-500">{k}</div><div className={`text-lg font-bold mt-1 break-keep ${k === '순수익' ? 'text-blue-700' : 'text-slate-900'}`}>{v}</div>
+                {k === '매출' && total.refund > 0 && <div className="text-xs font-bold text-blue-700 break-keep">(백마진 제외 {won(total.sales - total.refund)}원)</div>}
               </div>
             ))}
           </div>
@@ -283,7 +293,7 @@ export const SalesReport: React.FC = () => {
                   <React.Fragment key={`${r.project}|${r.round}`}>
                   <tr>
                     <td className={td}>{PROJECT_LABEL[r.project as Project] ?? r.project}</td><td className={td}>{r.round}</td><td className={td}>{r.firstDate}</td>
-                    <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}</td><td className={num}>{won(r.purchase)}</td>
+                    <td className={num}>{won(r.qty)}</td><td className={num}>{won(r.sales)}{r.refund > 0 && <span className="block font-bold text-blue-700">(백마진 제외 {won(r.sales - r.refund)})</span>}</td><td className={num}>{won(r.purchase)}</td>
                     <td className={num}>{won(r.shipping)}</td><td className={num}>{won(r.other)}</td><td className={num}>{won(r.profit)}</td>
                     <td className={num}>
                       <button onClick={() => setOpenBM(openBM === `${r.project}|${r.round}` ? null : `${r.project}|${r.round}`)} className="text-blue-600 hover:underline" title="백마진 갯수 입력">
@@ -293,7 +303,7 @@ export const SalesReport: React.FC = () => {
                     <td className={`${num} font-bold`}>{won(r.net)}</td>
                     <td className={num}>{pct(r.net, r.sales)}</td><td className={`${num} text-amber-700`}>{r.missing || ''}</td>
                     <td className={`${td} text-right`}>
-                      <button onClick={() => deleteRound(r)} title="이 회차 정산 기록 전체 삭제" className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600"><Trash2 size={13} />삭제</button>
+                      {!picked.length && <button onClick={() => deleteRound(r)} title="이 회차 정산 기록 전체 삭제" className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600"><Trash2 size={13} />삭제</button>}
                     </td>
                   </tr>
                   {openBM === `${r.project}|${r.round}` && (
@@ -307,7 +317,7 @@ export const SalesReport: React.FC = () => {
                 {rounds.length > 0 && (
                   <tr className="bg-slate-50 font-bold text-slate-900">
                     <td className={td} colSpan={3}>합계</td>
-                    <td className={num}>{won(total.qty)}</td><td className={num}>{won(total.sales)}</td><td className={num}>{won(total.purchase)}</td>
+                    <td className={num}>{won(total.qty)}</td><td className={num}>{won(total.sales)}{total.refund > 0 && <span className="block text-blue-700">(백마진 제외 {won(total.sales - total.refund)})</span>}</td><td className={num}>{won(total.purchase)}</td>
                     <td className={num}>{won(total.shipping)}</td><td className={num}>{won(total.other)}</td><td className={num}>{won(total.profit)}</td>
                     <td className={num}>{won(total.backMargin)}</td><td className={num}>{won(total.net)}</td>
                     <td className={num}>{pct(total.net, total.sales)}</td><td className={`${num} text-amber-700`}>{total.missing || ''}</td><td className={td} />
@@ -334,7 +344,7 @@ export const SalesReport: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              {[['판매 수량', `${won(supTotal.qty)}개`], ['판매액 (매출)', salesText(supTotal.sales, supAppliance)], ['구매비용', `${won(supTotal.purchase)}원`],
+              {[['판매 수량', `${won(supTotal.qty)}개`], ['판매액 (매출)', `${won(supTotal.sales)}원`], ['구매비용', `${won(supTotal.purchase)}원`],
                 ['택배비', `${won(supTotal.shipping)}원`], ['수익', `${won(supTotal.profit)}원 (${pct(supTotal.profit, supTotal.sales) || '-'})`]].map(([k, v]) => (
                 <div key={k} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div className="text-xs text-slate-500">{drillSupplier || '전체 업체'} · {k}</div>

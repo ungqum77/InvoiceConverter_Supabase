@@ -1,7 +1,7 @@
 /** 회차 기록: 날마다 저장한 줄(18회차부터)이나 지난 정산 기록을 매출·마진 엑셀과 같은 줄(MarginLine)로 바꾼다. 저장된 단가를 그대로 쓴다. */
 import type { SalesRecord } from '../types';
 import type { MarginLine } from './marginSplitXlsx.ts';
-import { APPLIANCE, coopGroupOf } from './report.ts';
+import { APPLIANCE, coopGroupOf, roundLabel, supplierGroup, supplierOf } from './report.ts';
 
 export interface RoundDailyTotal { round_no: number; snap_date: string; round_status: 'open' | 'closed'; items: number; qty: number; sales: number; margin: number; missing: number; saved_at: string }
 export interface RoundDailyRow { sku: string; name: string; qty: number; unit_price: number; supplier: string | null; appliance: boolean; purchase_cost: number | null; shipping_cost: number; other_cost: number }
@@ -40,16 +40,34 @@ export const applyBackMargins = (lines: MarginLine[], back: Pick<BackMargin, 'sk
   return out;
 };
 
-/** 백마진 줄마다 정산 기록의 수익에서 실제로 줄어드는 금액 (누적 판매·수익 탭). 차수로 적었어도 그 회차 전체의 평균 단가로 계산한다 */
-export const backMarginLosses = <T extends BackMargin>(records: SalesRecord[], back: T[]): T[] => {
-  const left = new Map<string, MarginLine[]>();
-  return back.map(b => {
+/**
+ * 누적 판매·수익 탭: 백마진을 실제로 판 차수에 나눈다 (적은 차수부터, 모자라면 같은 회차의 다른 차수).
+ * unit_amount = 1개당 수익에서 줄어드는 금액 (전액이면 그 회차의 평균 마진), refund = 돌려준 돈.
+ */
+export const backMarginLosses = (records: SalesRecord[], back: BackMargin[]): (BackMargin & { refund: number; supplier: string })[] => {
+  const state = new Map<string, { lines: MarginLine[]; sold: Map<string, number>; supplier: string }>();
+  return back.flatMap(b => {
     const round = roundNoIn(b.round_label), key = `${b.project}|${round}|${b.sku}`;
-    const lines = left.get(key) ?? recordLines(records.filter(r => r.product_sku === b.sku && r.project === b.project && roundNoIn(r.round_name) === round), new Map());
-    if (!lines.some(l => b.unit_amount >= l.unit)) return b;
-    const next = applyBackMargins(lines, [b]);
-    left.set(key, next);
-    return { ...b, unit_amount: b.qty ? (marginSum(lines) - marginSum(next)) / b.qty : 0 };
+    let st = state.get(key);
+    if (!st) {
+      const recs = records.filter(r => r.product_sku === b.sku && r.project === b.project && roundNoIn(r.round_name) === round);
+      const sold = new Map<string, number>();
+      for (const r of recs) sold.set(roundLabel(r), (sold.get(roundLabel(r)) ?? 0) + r.quantity);
+      state.set(key, st = { lines: recordLines(recs, new Map()), sold, supplier: recs.length ? supplierOf(recs[0]) : '' });
+    }
+    const full = st.lines.some(l => b.unit_amount >= l.unit);
+    const next = full ? applyBackMargins(st.lines, [b]) : st.lines;
+    const loss = marginSum(st.lines) - marginSum(next);
+    st.lines = next;
+    let rest = b.qty;
+    const parts: [string, number][] = [];
+    for (const label of [b.round_label, ...[...st.sold.keys()].filter(l => l !== b.round_label).reverse()]) {
+      const n = Math.min(rest, st.sold.get(label) ?? 0);
+      if (n) { parts.push([label, n]); st.sold.set(label, st.sold.get(label)! - n); rest -= n; }
+    }
+    const used = b.qty - rest;
+    if (rest && !full) parts.push([b.round_label, rest]);   // 판 기록보다 많이 적은 '일부 금액'은 적은 대로 뺀다
+    return parts.map(([round_label, n]) => ({ ...b, round_label, qty: n, unit_amount: full ? loss / used : b.unit_amount, refund: n * b.unit_amount, supplier: st!.supplier }));
   });
 };
 
@@ -57,10 +75,11 @@ export const backMarginLosses = <T extends BackMargin>(records: SalesRecord[], b
 export const totalsBy = (lines: MarginLine[], key: 'supplier' | 'sku') => {
   const map = new Map<string, { key: string; name: string; items: number; qty: number; sales: number; refund: number; margin: number; lines: MarginLine[] }>();
   for (const l of lines) {
-    const t = map.get(l[key]) ?? { key: l[key], name: key === 'sku' ? l.name : l.supplier, items: 0, qty: 0, sales: 0, refund: 0, margin: 0, lines: [] };
+    const k = key === 'sku' ? l.sku : supplierGroup(l.supplier, l.appliance);
+    const t = map.get(k) ?? { key: k, name: key === 'sku' ? l.name : k, items: 0, qty: 0, sales: 0, refund: 0, margin: 0, lines: [] };
     if (l.back !== 'part') t.items++;
     t.qty += l.qty; t.sales += l.sales; t.refund += l.refund ?? 0; t.margin += l.margin ?? 0; t.lines.push(l);
-    map.set(l[key], t);
+    map.set(k, t);
   }
   return [...map.values()];
 };

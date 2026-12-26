@@ -36,10 +36,21 @@ assert.equal(totalsBy(all, 'sku')[0].items, 1);
 // 일부만 돌려주면 그 금액만 빠진다
 const partly = applyBackMargins(pork, [{ sku: 'P', qty: 10, unit_amount: 1000 }])[0];
 assert.deepEqual([partly.sales, Math.round(partly.refund!), Math.round(partly.margin!)], [12920000, 10000, 4550000]);
-// 누적 탭: 전액이면 1개당 수익만, 일부면 적은 금액 그대로, 정산 기록이 없으면 그대로
-const rec = [R({ project: 'KITO', round_name: '17회', product_sku: 'P', quantity: 434, unit_sales_price: 85000, unit_purchase_cost: 55000, total_shipping_cost: 0, net_profit: 1 })];
+// 누적 탭: 11차에 410개를 적어도 11차는 판 147개까지만, 나머지는 같은 회차의 다른 차수로. 합계는 회차 기록 탭과 같다
+const rec = ([['1차', 77, 2800], ['추가', 24, 2800], ['11차', 147, 0], ['12차', 186, 0]] as const).map(([seq, q, ship]) =>
+  R({ project: 'KITO', round_name: '17회', round_seq: seq, product_sku: 'P', quantity: q, unit_sales_price: 85000, unit_purchase_cost: 55000, total_shipping_cost: q * ship, net_profit: q * (30000 - ship) }));
 const B = (o: object) => ({ project: 'KITO', round_label: '17회 11차', sku: 'P', qty: 410, unit_amount: 85000, ...o });
-assert.deepEqual(backMarginLosses(rec, [B({}), B({ qty: 5, unit_amount: 1000 }), B({ round_label: '18회' })]).map(b => b.unit_amount), [30000, 1000, 85000]);
+const losses = backMarginLosses(rec, [B({})]);
+assert.deepEqual(losses.map(b => [b.round_label, b.qty]), [['17회 11차', 147], ['17회 12차', 186], ['17회 추가', 24], ['17회 1차', 53]]);
+assert.equal(losses.reduce((s, b) => s + b.refund, 0), 34850000);
+assert.equal(Math.round(losses.reduce((s, b) => s + b.qty * b.unit_amount, 0)), 12032839);
+assert.equal(Math.round(sumMargin(recordLines(rec, new Map())) - sumMargin(applyBackMargins(recordLines(rec, new Map()), [B({})]))), 12032839);
+assert.equal(losses[0].supplier, '금농');
+// 차수 없이 적은 것도 차수가 있는 정산 기록에 들어간다. 일부 금액은 적은 그대로. 판 기록이 없으면 전액은 적은 차수에 그대로 둔다
+assert.deepEqual(backMarginLosses(rec, [B({ round_label: '17회', qty: 5, unit_amount: 1000 })]).map(b => [b.round_label, b.qty, b.unit_amount, b.refund]), [['17회 12차', 5, 1000, 5000]]);
+assert.deepEqual(backMarginLosses(rec, [B({ round_label: '18회', qty: 3 })]).map(b => [b.round_label, b.qty, b.unit_amount]), [['18회', 3, 85000]]);
+// 축협은 가전제품과 그 외로 나눠 보여 준다
+assert.deepEqual(totalsBy(dailyLines([D({ supplier: '창원시축산농협', appliance: true }), D({ supplier: '창원시축산농협' }), D({ supplier: '내서농협', appliance: true })]), 'supplier').map(t => t.key), ['창원시축산농협(1) 가전제품', '창원시축산농협(2) 가전제품 외', '내서농협']);
 const bySku = totalsBy(past, 'sku');
 assert.deepEqual(bySku.map(t => [t.key, t.items, t.qty, t.sales]), [['A', 2, 4, 4100], ['X', 1, 1, 1000]]);
 console.log('roundHistory 통과');

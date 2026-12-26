@@ -23,6 +23,10 @@ type GroupSource = { coopGroup?: string; category?: string };
 export const coopGroupOf = (p?: GroupSource) =>
   p?.coopGroup || (p?.category === APPLIANCE ? APPLIANCE : NO_GROUP);
 
+/** 화면에서 업체를 고르고 더할 때의 이름: 축협만 가전제품과 그 외로 나눈다 */
+export const supplierGroup = (supplier: string, appliance: boolean) =>
+  supplier.trim() !== COOP_SUPPLIER ? supplier : appliance ? `${COOP_SUPPLIER}(1) 가전제품` : `${COOP_SUPPLIER}(2) 가전제품 외`;
+
 /** 축협 가전제품은 발주서를 따로 낸다 */
 export const isCoopAppliance = (p: GroupSource & { supplierName?: string }) =>
   String(p.supplierName || '').trim() === COOP_SUPPLIER && coopGroupOf(p) === APPLIANCE;

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { MarginLine } from '../services/marginSplitXlsx';
+import { supplierGroup } from '../services/report';
 
 /** 회차 기록 화면의 조각: 제목을 눌러 정렬하는 제품표, 펼쳐지는 합계표, 그래프 */
 export const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -11,7 +12,7 @@ export const num = `${td} text-right tabular-nums whitespace-nowrap`;
 export const card = 'bg-white rounded-xl border border-slate-200 overflow-x-auto';
 
 const COLS: { name: string; value: (l: MarginLine) => string | number | undefined }[] = [
-  { name: '공급처', value: l => l.supplier }, { name: 'SKU', value: l => l.sku }, { name: '제품명', value: l => l.name },
+  { name: '공급처', value: l => supplierGroup(l.supplier, l.appliance) }, { name: 'SKU', value: l => l.sku }, { name: '제품명', value: l => l.name },
   { name: '수량', value: l => l.qty }, { name: '판매 단가', value: l => l.unit }, { name: '매입 단가', value: l => l.cost },
   { name: '매출', value: l => l.sales }, { name: '마진', value: l => l.margin }, { name: '마진율', value: l => (l.margin === undefined || !l.sales ? undefined : l.margin / l.sales) },
 ];
@@ -38,7 +39,7 @@ export const ProductTable: React.FC<{ lines: MarginLine[] }> = ({ lines }) => {
         </th>))}</tr></thead>
       <tbody>{sorted.map((l, i) => (
         <tr key={i} className={l.back ? 'text-blue-700' : ''}>
-          <td className={`${td} whitespace-nowrap`}>{l.supplier}</td><td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td><td className={`${td} break-keep min-w-[200px]`}>{l.name}</td>
+          <td className={`${td} whitespace-nowrap`}>{supplierGroup(l.supplier, l.appliance)}</td><td className={`${td} font-mono whitespace-nowrap`}>{l.sku}</td><td className={`${td} break-keep min-w-[200px]`}>{l.name}</td>
           <td className={num}>{won(l.qty)}</td><td className={num}>{won(l.unit)}</td><td className={num}>{l.cost === undefined ? '없음' : won(l.cost)}</td><td className={num}>{won(l.sales)}</td>
           <td className={num}>{l.margin === undefined ? '' : won(l.margin)}</td><td className={num}>{l.margin === undefined ? '' : pct(l.margin, l.sales)}</td>
         </tr>))}</tbody>
@@ -87,6 +88,8 @@ export const TotalsTable: React.FC<{ title: string; rows: TotalRow[]; cutLabel?:
 };
 
 const BLUE = '#2563eb';
+/** 그래프 축 이름: 축협 (1)·(2) 는 잘려도 구별되게 줄인다 */
+const shortName = (s: string) => { const t = s.replace(/^창원시축산농협\((\d)\) /, '축협($1) '); return t.length > 10 ? `${t.slice(0, 10)}…` : t; };
 const man = (v: number) => `${Math.round(v / 10000).toLocaleString('ko-KR')}만`;
 const axis = { fontSize: 11, fill: '#64748b' };
 
@@ -98,7 +101,7 @@ export const SupplierBars: React.FC<{ title: string; data: { name: string; value
       <BarChart data={data} layout="vertical" margin={{ left: 0, right: 105, top: 4, bottom: 0 }}>
         <CartesianGrid horizontal={false} stroke="#e2e8f0" />
         <XAxis type="number" tickFormatter={man} tick={axis} tickLine={false} axisLine={false} tickCount={4} />
-        <YAxis type="category" dataKey="name" width={104} interval={0} tick={{ fontSize: 11, fill: '#334155' }} tickLine={false} tickFormatter={v => (String(v).length > 9 ? `${String(v).slice(0, 9)}…` : v)} />
+        <YAxis type="category" dataKey="name" width={116} interval={0} tick={{ fontSize: 11, fill: '#334155' }} tickLine={false} tickFormatter={v => shortName(String(v))} />
         <Tooltip cursor={{ fill: '#f1f5f9' }} formatter={(v: any) => [`${won(Number(v))}원`, title]} />
         <Bar dataKey="value" fill={BLUE} barSize={14} radius={[0, 4, 4, 0]}><LabelList dataKey="label" position="right" style={{ fontSize: 11, fill: '#334155' }} /></Bar>
       </BarChart>

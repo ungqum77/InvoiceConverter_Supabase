@@ -5,8 +5,9 @@ import { SalesRecord } from '../types';
 import { BackMarginRow, fetchRoundDaily, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
 import { applyBackMargins, dailyLines, recordLines, RoundDailyTotal, roundNoIn, totalsBy } from '../services/roundHistory';
 import { COOP_CUT, countItems, groupTotals, MarginLine, writeMarginXlsx } from '../services/marginSplitXlsx';
-import { roundLabel } from '../services/report';
+import { roundLabel, supplierGroup } from '../services/report';
 import { RoundBackMargin } from './RoundBackMargin';
+import { SupplierChecks } from './SupplierChecks';
 import { card, DayLine, num, pct, ProductTable, SupplierBars, td, th, TopList, TotalsTable, won } from './RoundHistoryParts';
 
 /** 키토 회차 기록: 이번 회차는 열 때마다 지금 판매량으로 다시 저장하고, 날짜별 기록과 지난 회차를 보여 준다. */
@@ -54,16 +55,19 @@ export const RoundHistoryPanel: React.FC<{
   const day = days.find(d => d.snap_date === picked?.date);
   // 누적 판매·수익 탭에서 차수별로 적은 백마진('17회 12차')도 같은 회차면 함께 뺀다
   const back = useMemo(() => backMargins.filter(b => b.project === 'KITO' && roundNoIn(b.round_label) === picked?.round), [backMargins, picked]);
-  const lines = useMemo(() => base && applyBackMargins(base, back), [base, back]);
+  const [checked, setChecked] = useState<string[]>([]);   // 업체. 비면 전체
+  const shown = useMemo(() => base && base.filter(l => !checked.length || checked.includes(supplierGroup(l.supplier, l.appliance))), [base, checked]);
+  const supplierNames = useMemo(() => totalsBy(base ?? [], 'supplier').sort((a, b) => b.sales - a.sales).map(s => s.name), [base]);
+  const lines = useMemo(() => shown && applyBackMargins(shown, back), [shown, back]);
   const { groups, suppliers, skus } = useMemo(() => {
-    if (!base || !lines) return { groups: [], suppliers: [], skus: [] };
-    const before = groupTotals(base), beforeSup = new Map(totalsBy(base, 'supplier').map(t => [t.key, t.margin]));
+    if (!shown || !lines) return { groups: [], suppliers: [], skus: [] };
+    const before = groupTotals(shown), beforeSup = new Map(totalsBy(shown, 'supplier').map(t => [t.key, t.margin]));
     return {
       groups: groupTotals(lines).map((g, i) => ({ ...g, back: before[i].margin - g.margin })),
       suppliers: totalsBy(lines, 'supplier').map(t => ({ ...t, back: beforeSup.get(t.key)! - t.margin })).sort((a, b) => b.margin - a.margin),
       skus: totalsBy(lines, 'sku'),
     };
-  }, [base, lines]);
+  }, [shown, lines]);
   const total = groups.reduce((a, g) => ({ refund: a.refund + g.refund, sales: a.sales + g.sales, margin: a.margin + g.margin, back: a.back + g.back }), { refund: 0, sales: 0, margin: 0, back: 0 });
   const over = [...new Set(back.map(b => b.sku))].map(sku => ({ sku, entered: back.reduce((s, b) => s + (b.sku === sku ? b.qty : 0), 0), sold: (base ?? []).reduce((s, l) => s + (l.sku === sku ? l.qty : 0), 0) })).filter(o => o.entered > o.sold);
   /** 백마진을 적을 회차 이름: 정산 기록이 있는 회차는 그 제품의 마지막 차수로 적어야 누적 판매·수익 탭에도 나온다 */
@@ -75,8 +79,8 @@ export const RoundHistoryPanel: React.FC<{
 
   const download = async () => {
     try {
-      const title = `키토 ${picked!.round}회차${picked!.date ? ` ${picked!.date}` : ''}`;
-      const data = await writeMarginXlsx(lines!, title, (total.refund ? `매출은 계산서 금액 그대로입니다. 백마진으로 돌려준 ${won(total.refund)}원을 제외한 매출은 ${won(total.sales - total.refund)}원입니다. 전액 돌려준 갯수는 '(백마진)' 줄로 나눴고, 매입 0원에 돌려준 돈을 기타비용으로 넣어 마진이 0원입니다. ` : '') + (picked!.date
+      const title = `키토 ${picked!.round}회차${picked!.date ? ` ${picked!.date}` : ''}${checked.length ? ` 업체 ${checked.length}곳` : ''}`;
+      const data = await writeMarginXlsx(lines!, title, (checked.length ? `고른 업체만 담았습니다: ${checked.join(', ')}. ` : '') + (total.refund ? `매출은 계산서 금액 그대로입니다. 백마진으로 돌려준 ${won(total.refund)}원을 제외한 매출은 ${won(total.sales - total.refund)}원입니다. 전액 돌려준 갯수는 '(백마진)' 줄로 나눴고, 매입 0원에 돌려준 돈을 기타비용으로 넣어 마진이 0원입니다. ` : '') + (picked!.date
         ? `매입 단가·택배비·기타비용은 ${picked!.date} 에 저장된 값이고, 택배비는 1개당 1건으로 계산했습니다.`
         : '매입 단가·택배비·기타비용은 정산할 때 저장한 값입니다. 택배비(1개)는 저장된 택배비 합계를 수량으로 나눈 평균입니다.'));
       const a = document.createElement('a');
@@ -110,6 +114,7 @@ export const RoundHistoryPanel: React.FC<{
 
       {picked && lines && (
         <>
+          <SupplierChecks names={supplierNames} checked={checked} onChange={setChecked} />
           <div className="flex flex-wrap items-end gap-x-8 gap-y-3 bg-white rounded-xl border border-slate-200 p-4">
             <div><div className="text-xs text-slate-500">매출</div><div className="text-2xl font-bold tabular-nums">{won(total.sales)}원</div>{total.refund ? <div className="text-sm font-bold text-blue-700 tabular-nums">(백마진 제외 {won(total.sales - total.refund)}원)</div> : null}</div>
             <div><div className="text-xs text-slate-500">{total.back ? '백마진 뺀 마진' : '마진'} (부가세 내기 전)</div><div className="text-2xl font-bold tabular-nums">{won(total.margin)}원 <span className="text-base text-slate-500">{pct(total.margin, total.sales)}</span></div>{total.back ? <div className="text-xs text-slate-500">빼기 전 {won(total.margin + total.back)}원 − 백마진 제품의 마진 {won(total.back)}원</div> : null}</div>
@@ -140,14 +145,14 @@ export const RoundHistoryPanel: React.FC<{
 
           {days.length > 1 && (
             <div className="grid lg:grid-cols-2 gap-5">
-              <DayLine title="날짜별 누적 매출" data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.sales }))} />
-              <DayLine title="날짜별 누적 마진 (백마진 빼기 전)" data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.margin }))} />
+              <DayLine title={`날짜별 누적 매출${checked.length ? ' (전체 업체)' : ''}`} data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.sales }))} />
+              <DayLine title={`날짜별 누적 마진 (백마진 빼기 전${checked.length ? ', 전체 업체' : ''})`} data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.margin }))} />
             </div>
           )}
 
           {days.length > 0 && (
             <div className={card}>
-              <div className="px-3 py-2 font-bold text-sm">날짜별 기록 <span className="font-normal text-slate-500">날짜를 누르면 그날 값을 봅니다. 괄호는 바로 앞 기록에서 늘어난 만큼입니다.</span></div>
+              <div className="px-3 py-2 font-bold text-sm">날짜별 기록{checked.length ? ' (전체 업체)' : ''} <span className="font-normal text-slate-500">날짜를 누르면 그날 값을 봅니다. 괄호는 바로 앞 기록에서 늘어난 만큼입니다.</span></div>
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-slate-500"><tr>{['날짜', '수량', '매출', back.length ? '마진 (백마진 빼기 전)' : '마진'].map((h, i) => <th key={h} className={`${th} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
                 <tbody>{days.map((d, i) => {
