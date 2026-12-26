@@ -3,12 +3,14 @@ import { Download, AlertTriangle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Button } from '../components/Button';
 import { Product, SalesRecord } from '../types';
-import { fetchProducts } from '../services/dbService';
-import { PROJECT_LABEL, Project, summarizeProjects } from '../services/project';
+import { fetchProducts, fetchSupplierHistory } from '../services/dbService';
+import { PROJECT_LABEL, Project, summarizeProjects, SupplierHistoryEntry } from '../services/project';
 import { parseUpload, buildNameIndex, groupBySupplier, splitWorkbook, paySum, similarity, InvoiceLine, UNKNOWN_SUPPLIER } from '../services/invoiceSplit';
+import { marginLines, writeMarginXlsx, COOP_CUT } from '../services/marginSplitXlsx';
 
 /**
  * 세금계산서 입력용 엑셀 또는 판매갯수 엑셀(SKU 있음)을 올리면 발주처별 시트로 나눠 내려받는다.
+ * 같은 파일로 공급처별 매출·마진 엑셀(축협+내서 / 금농 / 그외)도 뽑는다.
  * 이름으로 못 찾은 품목은 직접 고르고, 고른 짝은 이 브라우저에 기억한다.
  */
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -18,20 +20,25 @@ const loadMemo = (p: Project): Record<string, string> => { try { return JSON.par
 export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL' | Project }> = ({ records, project: pageProject }) => {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [project, setProject] = useState<Project | ''>(pageProject === 'ALL' ? '' : pageProject);
-  const [file, setFile] = useState<{ name: string; kind: string; lines: InvoiceLine[] } | null>(null);
+  const [file, setFile] = useState<{ name: string; round: string; kind: string; lines: InvoiceLine[] } | null>(null);
   const [manual, setManual] = useState<Record<string, string>>({});
+  const [history, setHistory] = useState<SupplierHistoryEntry[] | null>(null);
 
   useEffect(() => { fetchProducts().then(setProducts).catch(e => { alert('제품 목록을 못 읽었습니다: ' + e.message); setProducts([]); }); }, []);
+  useEffect(() => { fetchSupplierHistory().then(setHistory).catch(e => alert('공급처 이력을 못 읽어 매출·마진 엑셀을 만들 수 없습니다: ' + e.message)); }, []);
   useEffect(() => { if (project) setManual(loadMemo(project)); }, [project]);
 
   const load = async (f: File | undefined) => {
     if (!f) return;
     const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-    const { kind, lines } = parseUpload(wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '' }) })));
+    const sheets = wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '' }) }));
+    const { kind, lines } = parseUpload(sheets);
     if (!lines.length) { alert('세금계산서집계(제품코드·세금·공급가액), 판매갯수(SKU·총 판매갯수), 세금계산서(품목·수량) 중 어느 머리글도 있는 시트를 찾지 못했습니다.'); return; }
     const skus = summarizeProjects(lines.filter(l => l.sku).map(l => l.sku));
     if (skus.project !== 'UNKNOWN' && skus.project !== project) { alert(`이 파일의 SKU 는 ${PROJECT_LABEL[skus.project]} 것입니다. 위에서 ${PROJECT_LABEL[skus.project]}를 고르고 다시 올리세요.`); return; }
-    setFile({ name: f.name, kind, lines });
+    // 회차는 파일 이름에서, 없으면(temp.xlsx) 시트 첫 줄 제목에서
+    const round = [f.name, ...sheets.map(s => (s.rows[0] ?? []).join(' '))].map(t => t.match(/\d+회차/)?.[0]).find(Boolean) ?? '';
+    setFile({ name: f.name, round, kind, lines });
   };
 
   const idx = useMemo(() => (products && project ? buildNameIndex(products, records, project) : null), [products, records, project]);
@@ -53,14 +60,22 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
     localStorage.setItem(memoKey(project), JSON.stringify(next));
   };
 
-  const title = file ? `${PROJECT_LABEL[project as Project]} ${file.name.match(/(\d+)회차/)?.[0] ?? ''}`.trim() : '';
-  const download = () => {
-    const blob = new Blob([splitWorkbook(groups, title)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const title = file ? `${PROJECT_LABEL[project as Project]} ${file.round}`.trim() : '';
+  const save = (data: BlobPart, name: string) => {
+    const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `발주처별_${title.replace(/\s+/g, '_')}_${file!.name.replace(/\.xlsx?$/i, '')}.xlsx`;
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  };
+  const fileTitle = title.replace(/\s+/g, '_');
+  const download = () => save(splitWorkbook(groups, title), `발주처별_${fileTitle}_${file!.name.replace(/\.xlsx?$/i, '')}.xlsx`);
+  const downloadMargin = async () => {
+    try {
+      const lines = marginLines(file!.lines, pick, history!, new Date().toLocaleDateString('sv-SE'));
+      save(await writeMarginXlsx(lines, title) as BlobPart, `${fileTitle}_공급처별_매출마진_축협${COOP_CUT * 100}%감소.xlsx`);
+    } catch (e: any) { alert('매출·마진 엑셀을 만들지 못했습니다: ' + e.message); }
   };
 
   const th = 'px-2 py-2 text-left font-bold whitespace-nowrap';
@@ -107,6 +122,7 @@ export const InvoiceSplitPanel: React.FC<{ records: SalesRecord[]; project: 'ALL
             <div>발주처 <b>{groups.length}</b>곳 · 품목 <b>{file.lines.length}</b>개 · 수량 <b>{won(sum(file.lines, 'qty'))}</b>개 · 합계 <b className="text-lg">{won(sum(file.lines, 'supply') + sum(file.lines, 'tax'))}</b>원</div>
             <div className="flex-1" />
             <Button size="sm" icon={<Download size={14} />} onClick={download}>발주처별 엑셀 내려받기</Button>
+            <Button size="sm" icon={<Download size={14} />} onClick={downloadMargin} disabled={!history}>매출·마진 엑셀 내려받기</Button>
           </div>
 
           {groups.map(g => (
