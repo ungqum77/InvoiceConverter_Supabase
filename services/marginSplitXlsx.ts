@@ -1,5 +1,5 @@
 /**
- * 공급처별 매출·마진 엑셀: 요약 + 축협+내서 / 금농 / 그외 시트. 요약의 노란 칸(축협 마진 줄이는 비율)을 바꾸면 전체가 다시 계산된다.
+ * 공급처별 매출·마진 엑셀: 요약 + 전자제품(축협+내서) / 축협 그외 / 금농 / 그외 시트. 요약의 노란 칸(축협 마진 줄이는 비율)을 바꾸면 전체가 다시 계산된다.
  * SheetJS 무료판은 서식을 못 쓰므로 styles.xml 을 바꾸고 칸마다 s 번호를 단다 (coopReportXlsx 와 같은 방식).
  */
 import * as XLSX from 'xlsx';
@@ -10,14 +10,14 @@ import { normName, UNKNOWN_SUPPLIER } from './invoiceSplit.ts';
 import { cellRef } from './xlsxPaint.ts';
 import { supplierOn } from './project.ts';
 import type { SupplierHistoryEntry } from './project.ts';
-import { COOP_SUPPLIER } from './report.ts';
+import { APPLIANCE, COOP_SUPPLIER, coopGroupOf } from './report.ts';
 
 export const COOP_CUT = 0.1;
 const NAESEO = '내서농협';
-const GROUPS = ['축협+내서', '금농', '그외'];
-const groupOf = (supplier: string) => (supplier === COOP_SUPPLIER || supplier === NAESEO ? 0 : supplier === '금농' ? 1 : 2);
+const GROUPS = ['전자제품(축협+내서)', '축협 그외', '금농', '그외'];
+const groupOf = (l: MarginLine) => (l.appliance && (l.supplier === COOP_SUPPLIER || l.supplier === NAESEO) ? 0 : l.supplier === COOP_SUPPLIER ? 1 : l.supplier === '금농' ? 2 : 3);
 
-interface MarginLine { supplier: string; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
+interface MarginLine { supplier: string; appliance: boolean; sku: string; name: string; qty: number; unit: number; cost?: number; ship: number; other: number; sales: number; margin?: number }
 
 /** 공급처는 정산 공급처 이력(그 날짜)이 먼저, 없으면 제품의 공급처. 매입가가 없으면 마진을 비운다 (0원으로 계산하지 않는다) */
 export const marginLines = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Product | undefined, history: SupplierHistoryEntry[], date: string): MarginLine[] =>
@@ -28,6 +28,7 @@ export const marginLines = (lines: InvoiceLine[], pick: (l: InvoiceLine) => Prod
     const other = (p?.otherCost || 0) + Math.round(unit * (p?.marketFeeRate || 0) / 100);
     return {
       supplier: p ? normName(supplierOn(history, p.sku, date)?.supplierName ?? p.supplierName) || '발주처 없음' : UNKNOWN_SUPPLIER,
+      appliance: coopGroupOf(p) === APPLIANCE,
       sku: p?.sku ?? (l.sku || '코드 없음'), name: l.name, qty: l.qty, unit, cost, ship, other, sales,
       margin: cost === undefined ? undefined : l.qty * (unit - cost - ship - other),
     };
@@ -61,7 +62,7 @@ const cutOf = (l: MarginLine) => (l.margin ?? 0) * (l.supplier === COOP_SUPPLIER
 
 export const marginSheets = (all: MarginLine[], title: string): Sheet[] => {
   const rank = (l: MarginLine) => (l.supplier === NAESEO ? 1 : 0);   // 축협 다음에 내서
-  const groups = GROUPS.map((_, g) => all.filter(l => groupOf(l.supplier) === g)
+  const groups = GROUPS.map((_, g) => all.filter(l => groupOf(l) === g)
     .sort((a, b) => (g === 0 ? rank(a) - rank(b) : 0) || (b.margin ?? -Infinity) - (a.margin ?? -Infinity) || 0));
 
   const details = groups.map((ls, g): Sheet => {
@@ -95,16 +96,17 @@ export const marginSheets = (all: MarginLine[], title: string): Sheet[] => {
   // 제품코드가 있는 줄만 더한다: 시트 안에서 합계 줄이 어디로 옮겨져도 값이 맞는다
   const source: Record<string, string> = { C: 'D', D: 'I', E: 'J', F: 'K' };
   const missing = all.filter(l => l.margin === undefined).length;
+  const totalRow = GROUPS.length + 5;   // 엑셀 행 번호
   const summary: Sheet = {
     name: '요약', widths: [22, 10, 10, 15, 15, 15, 14, 13],
-    style: (c, r) => (r === 0 ? S.title : r === 1 && c === 1 ? S.input : r === 3 ? S.head : r === 7 ? (c === 7 ? S.totalPct : S.totalNum) : r > 3 && r < 7 && c > 0 ? (c === 7 ? S.pct : S.num) : 0),
+    style: (c, r) => (r === 0 ? S.title : r === 1 && c === 1 ? S.input : r === 3 ? S.head : r === totalRow - 1 ? (c === 7 ? S.totalPct : S.totalNum) : r > 3 && r < totalRow - 1 && c > 0 ? (c === 7 ? S.pct : S.num) : 0),
     rows: [
       [`${title} 매출·마진 (축협 마진 줄인 가상 계산)`],
       ['축협 마진 줄이는 비율', COOP_CUT, '노란 칸을 바꾸면 전체가 다시 계산됩니다'],
       [],
       ['구분', '품목 수', '수량', '매출', '원래 마진', '가상 마진', '줄어든 금액', '가상 마진율'],
       ...groups.map((ls, g) => summaryRow(GROUPS[g], ls, g + 5, (col, v) => ({ f: `SUMIF('${GROUPS[g]}'!$B:$B,"?*",'${GROUPS[g]}'!$${source[col]}:$${source[col]})`, v }), ls.length)),
-      summaryRow('합계', all, 8, (col, v) => ({ f: `SUM(${col}5:${col}7)`, v }), { f: 'SUM(B5:B7)', v: all.length }),
+      summaryRow('합계', all, totalRow, (col, v) => ({ f: `SUM(${col}5:${col}${totalRow - 1})`, v }), { f: `SUM(B5:B${totalRow - 1})`, v: all.length }),
       [],
       [`비율은 ${COOP_SUPPLIER} 제품에만 적용했습니다. ${NAESEO} 제품은 원래 마진 그대로입니다.`],
       ['마진 = 매출 − 매입 − 택배비 − 기타비용(마켓수수료 포함). 부가세를 내기 전 금액입니다.'],

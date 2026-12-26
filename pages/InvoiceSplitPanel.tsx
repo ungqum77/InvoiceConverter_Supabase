@@ -10,7 +10,7 @@ import { marginLines, writeMarginXlsx, COOP_CUT } from '../services/marginSplitX
 
 /**
  * 세금계산서 입력용 엑셀 또는 판매갯수 엑셀(SKU 있음)을 올리면 발주처별 시트로 나눠 내려받는다.
- * 같은 파일로 공급처별 매출·마진 엑셀(축협+내서 / 금농 / 그외)도 뽑는다.
+ * 같은 파일로 공급처별 매출·마진 엑셀(전자제품 / 축협 그외 / 금농 / 그외)도 뽑는다.
  * 이름으로 못 찾은 품목은 직접 고르고, 고른 짝은 이 브라우저에 기억한다.
  */
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
