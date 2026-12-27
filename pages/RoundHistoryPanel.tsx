@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Download, RefreshCw } from 'lucide-react';
 import { Button } from '../components/Button';
 import { SalesRecord } from '../types';
-import { BackMarginRow, fetchRoundDaily, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
-import { applyBackMargins, dailyLines, recordLines, RoundDailyTotal, roundNoIn, totalsBy } from '../services/roundHistory';
+import { BackMarginRow, fetchRoundDaily, fetchRoundDailyAll, fetchRoundDailyTotals, syncRounds } from '../services/dbService';
+import { applyBackMargins, dailyLines, dayDeltas, recordLines, RoundDailyRow, RoundDailyTotal, roundNoIn, totalsBy } from '../services/roundHistory';
 import { COOP_CUT, countItems, groupTotals, MarginLine, writeMarginXlsx } from '../services/marginSplitXlsx';
 import { roundLabel, supplierGroup } from '../services/report';
 import { RoundBackMargin } from './RoundBackMargin';
 import { SupplierChecks } from './SupplierChecks';
-import { card, DayLine, num, pct, ProductTable, SupplierBars, td, th, TopList, TotalsTable, won } from './RoundHistoryParts';
+import { card, DayBars, DayCross, num, pct, ProductTable, SupplierBars, td, th, TopList, TotalsTable, won } from './RoundHistoryParts';
 
 /** 키토 회차 기록: 이번 회차는 열 때마다 지금 판매량으로 다시 저장하고, 날짜별 기록과 지난 회차를 보여 준다. */
 const diff = (n: number) => (n > 0 ? `+${won(n)}` : won(n));
@@ -51,12 +51,24 @@ export const RoundHistoryPanel: React.FC<{
     return () => { live = false; };
   }, [picked, kito, product]);
 
+  const round = picked?.round;
+  const [snaps, setSnaps] = useState<{ round: number; rows: (RoundDailyRow & { snap_date: string })[] } | null>(null);   // 그 회차의 모든 날짜
+  useEffect(() => {
+    if (!round || !totals.some(t => t.round_no === round)) return;
+    let live = true;
+    fetchRoundDailyAll(round).then(rows => { if (live) setSnaps({ round, rows }); }).catch(e => { if (live) setSyncError(e.message); });
+    return () => { live = false; };
+  }, [round, totals]);
+
   const days = picked ? daysOf(picked.round) : [];
   const day = days.find(d => d.snap_date === picked?.date);
   // 누적 판매·수익 탭에서 차수별로 적은 백마진('17회 12차')도 같은 회차면 함께 뺀다
   const back = useMemo(() => backMargins.filter(b => b.project === 'KITO' && roundNoIn(b.round_label) === picked?.round), [backMargins, picked]);
   const [checked, setChecked] = useState<string[]>([]);   // 업체. 비면 전체
   const shown = useMemo(() => base && base.filter(l => !checked.length || checked.includes(supplierGroup(l.supplier, l.appliance))), [base, checked]);
+  // 앞 회차 기록이 있으면 이 회차는 시작부터 저장된 것이라 첫날도 하루 판매량으로 본다
+  const deltas = useMemo(() => (snaps && snaps.round === round ? dayDeltas(snaps.rows, totals.some(t => t.round_no < snaps.round)) : [])
+    .map(d => ({ ...d, lines: d.lines.filter(l => !checked.length || checked.includes(supplierGroup(l.supplier, l.appliance))) })), [snaps, round, totals, checked]);
   const supplierNames = useMemo(() => totalsBy(base ?? [], 'supplier').sort((a, b) => b.sales - a.sales).map(s => s.name), [base]);
   const lines = useMemo(() => shown && applyBackMargins(shown, back), [shown, back]);
   const { groups, suppliers, skus } = useMemo(() => {
@@ -143,12 +155,14 @@ export const RoundHistoryPanel: React.FC<{
           </div>
           <TotalsTable title="공급처" rows={suppliers} />
 
-          {days.length > 1 && (
+          {deltas.length > 0 && <>
             <div className="grid lg:grid-cols-2 gap-5">
-              <DayLine title={`날짜별 누적 매출${checked.length ? ' (전체 업체)' : ''}`} data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.sales }))} />
-              <DayLine title={`날짜별 누적 마진 (백마진 빼기 전${checked.length ? ', 전체 업체' : ''})`} data={[...days].reverse().map(d => ({ date: d.snap_date, value: d.margin }))} />
+              <DayBars title="하루 매출" metric="sales" days={deltas} />
+              <DayBars title="하루 마진 (백마진 빼기 전)" metric="margin" days={deltas} />
             </div>
-          )}
+            <DayCross key={`${picked.round}|${checked.join()}`} days={deltas} />
+          </>}
+          {days.length === 1 && !deltas.length && !busy && <div className="p-4 bg-white rounded-xl border border-slate-200 text-sm text-slate-500 break-keep">하루 판매 그래프와 교차표는 기록이 이틀 치 이상 쌓이면 나옵니다. 지금은 {days[0].snap_date} 하루 기록만 있습니다.</div>}
 
           {days.length > 0 && (
             <div className={card}>

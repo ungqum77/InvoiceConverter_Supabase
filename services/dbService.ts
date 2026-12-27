@@ -852,6 +852,19 @@ export const fetchRoundDaily = async (roundNo: number, date: string): Promise<Ro
     return data || [];
 };
 
+/** 한 회차의 모든 날짜 기록 (하루 판매량 계산용) */
+export const fetchRoundDailyAll = async (roundNo: number): Promise<(RoundDailyRow & { snap_date: string })[]> => {
+    const out: (RoundDailyRow & { snap_date: string })[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from('round_daily').select('*').eq('round_no', roundNo).order('snap_date').order('sku').range(from, from + PAGE - 1);
+        if (error) throw error;
+        out.push(...(data || []));
+        if (!data || data.length < PAGE) break;
+    }
+    return out;
+};
+
 /** 홈택스 일괄발급용 사업자 정보 (SUPPLIER = 미성상회, KITO·DAON = 공급받는자). migration-hometax-parties.sql */
 export const fetchHometaxParties = async (): Promise<Record<string, Party>> => {
     const { data, error } = await supabase.from('hometax_parties').select('*');

@@ -1,6 +1,6 @@
 // 실행: node services/roundHistory.test.ts
 import assert from 'node:assert/strict';
-import { applyBackMargins, backMarginLosses, dailyLines, recordLines, totalsBy } from './roundHistory.ts';
+import { applyBackMargins, backMarginLosses, dailyLines, dayDeltas, recordLines, totalsBy } from './roundHistory.ts';
 import { groupTotals } from './marginSplitXlsx.ts';
 
 const D = (o: object) => ({ sku: 'A', name: 'A', qty: 2, unit_price: 1000, supplier: '금농', appliance: false, purchase_cost: 700, shipping_cost: 50, other_cost: 10, ...o });
@@ -53,4 +53,11 @@ assert.deepEqual(backMarginLosses(rec, [B({ round_label: '18회', qty: 3 })]).ma
 assert.deepEqual(totalsBy(dailyLines([D({ supplier: '창원시축산농협', appliance: true }), D({ supplier: '창원시축산농협' }), D({ supplier: '내서농협', appliance: true })]), 'supplier').map(t => t.key), ['창원시축산농협(1) 가전제품', '창원시축산농협(2) 가전제품 외', '내서농협']);
 const bySku = totalsBy(past, 'sku');
 assert.deepEqual(bySku.map(t => [t.key, t.items, t.qty, t.sales]), [['A', 2, 4, 4100], ['X', 1, 1, 1000]]);
+// 하루 판매량: 늘어난 수량만. 매입가를 고친 날도 지난 판매량은 섞이지 않고, 빠진 날은 며칠 치인지 세고, 모두 취소된 제품은 마이너스
+const S = (snap_date: string, o: object) => ({ ...D(o), snap_date });
+const snaps = [S('2026-12-31', { qty: 5, purchase_cost: 800 }), S('2026-12-28', { qty: 2 }), S('2026-12-28', { sku: 'B', qty: 3 }), S('2027-01-02', { qty: 5, purchase_cost: 900 })];
+assert.deepEqual(dayDeltas(snaps, false).map(d => [d.date, d.days, d.lines.map(l => [l.sku, l.qty, l.sales, l.margin])]),
+  [['2026-12-31', 3, [['A', 3, 3000, 420], ['B', -3, -3000, -720]]], ['2027-01-02', 2, []]]);
+assert.deepEqual(dayDeltas(snaps, true)[0].lines.map(l => l.qty), [2, 3]);
+assert.deepEqual(dayDeltas(snaps.slice(1, 3), false), []);
 console.log('roundHistory 통과');

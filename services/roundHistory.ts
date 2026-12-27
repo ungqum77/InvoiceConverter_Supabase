@@ -89,6 +89,23 @@ export const dailyLines = (rows: RoundDailyRow[]): MarginLine[] => rows.map(r =>
   unit: r.unit_price, cost: r.purchase_cost ?? undefined, ship: r.shipping_cost, other: r.other_cost,
 }));
 
+export interface DayDelta { date: string; days: number; lines: MarginLine[] }
+/**
+ * 누적 기록에서 하루 판매량을 낸다: 앞 기록보다 늘어난 수량 × 그날 단가 (매입가를 고쳐도 지난 판매량이 그날 마진에 섞이지 않는다).
+ * days 는 앞 기록과의 날짜 차이 (2 이상이면 여러 날 치). 첫 기록은 앞 기록이 없어 빼고, fromStart(회차 시작부터 저장)면 0개에서 늘어난 것으로 본다.
+ */
+export const dayDeltas = (rows: (RoundDailyRow & { snap_date: string })[], fromStart: boolean): DayDelta[] => {
+  const byDate = new Map<string, Map<string, RoundDailyRow>>();
+  for (const r of rows) byDate.set(r.snap_date, (byDate.get(r.snap_date) ?? new Map()).set(r.sku, r));
+  const dates = [...byDate.keys()].sort();
+  return dates.flatMap((date, i) => {
+    if (!i && !fromStart) return [];
+    const now = byDate.get(date)!, prev = i ? byDate.get(dates[i - 1])! : new Map<string, RoundDailyRow>();
+    const changed = [...new Set([...now.keys(), ...prev.keys()])].map(sku => ({ ...(now.get(sku) ?? prev.get(sku)!), qty: (now.get(sku)?.qty ?? 0) - (prev.get(sku)?.qty ?? 0) }));
+    return [{ date, days: i ? Math.round((Date.parse(date) - Date.parse(dates[i - 1])) / 86_400_000) : 1, lines: dailyLines(changed.filter(r => r.qty)) }];
+  });
+};
+
 /** 지난 회차 정산 기록: 공급처·SKU·단가·매입가가 같은 줄은 합친다. 택배비·기타비용은 실제로 저장된 합계를 수량으로 나눈 평균 */
 export const recordLines = (records: SalesRecord[], product: Map<string, { coopGroup?: string; category?: string }>): MarginLine[] => {
   const map = new Map<string, Omit<MarginLine, 'sales' | 'margin'>>();   // ship·other 는 합계를 모은 뒤 나눈다

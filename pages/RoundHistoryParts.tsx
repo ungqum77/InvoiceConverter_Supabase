@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { MarginLine } from '../services/marginSplitXlsx';
 import { supplierGroup } from '../services/report';
+import { DayDelta, totalsBy } from '../services/roundHistory';
 
 /** 회차 기록 화면의 조각: 제목을 눌러 정렬하는 제품표, 펼쳐지는 합계표, 그래프 */
 export const won = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -113,20 +114,97 @@ export const SupplierBars: React.FC<{ title: string; data: { name: string; value
   </div>
 );
 
-export const DayLine: React.FC<{ title: string; data: { date: string; value: number }[] }> = ({ title, data }) => (
+const md = (date: string) => date.slice(5).replace('-', '/');
+const dayName = (d: DayDelta) => (d.days > 1 ? `${md(d.date)}*` : md(d.date));
+const sumOf = (lines: MarginLine[], k: 'qty' | 'sales' | 'margin') => lines.reduce((s, l) => s + (l[k] ?? 0), 0);
+
+/** 하루 판매 막대. 취소가 더 많은 날은 0 아래로 내려간다 */
+export const DayBars: React.FC<{ title: string; metric: 'sales' | 'margin'; days: DayDelta[] }> = ({ title, metric, days }) => (
   <div className="bg-white rounded-xl border border-slate-200 p-3 min-w-0">
     <h3 className="font-bold text-sm mb-1">{title}</h3>
     <ResponsiveContainer width="100%" height={200}>
-      <LineChart data={data} margin={{ left: 4, right: 16, top: 8, bottom: 0 }}>
+      <BarChart data={days.map(d => ({ name: dayName(d), value: sumOf(d.lines, metric) }))} margin={{ left: 4, right: 16, top: 8, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="#e2e8f0" />
-        <XAxis dataKey="date" tick={axis} tickLine={false} tickFormatter={d => String(d).slice(5).replace('-', '/')} minTickGap={16} />
-        <YAxis tick={axis} tickLine={false} axisLine={false} width={64} tickFormatter={man} domain={['auto', 'auto']} />
-        <Tooltip formatter={(v: any) => [`${won(Number(v))}원`, title]} />
-        <Line dataKey="value" stroke={BLUE} strokeWidth={2} dot={{ r: 4, fill: BLUE }} activeDot={{ r: 6 }} isAnimationActive={false} />
-      </LineChart>
+        <XAxis dataKey="name" tick={axis} tickLine={false} minTickGap={2} />
+        <YAxis tick={axis} tickLine={false} axisLine={false} width={64} tickFormatter={man} />
+        <ReferenceLine y={0} stroke="#94a3b8" />
+        <Tooltip cursor={{ fill: '#f1f5f9' }} formatter={(v: any) => [`${won(Number(v))}원`, title]} />
+        <Bar dataKey="value" fill={BLUE} maxBarSize={32} isAnimationActive={false} />
+      </BarChart>
     </ResponsiveContainer>
+    {days.some(d => d.days > 1) && <p className="text-xs text-amber-700 break-keep">* 앞날 기록이 빠져 여러 날 치가 합쳐진 값: {days.filter(d => d.days > 1).map(d => `${md(d.date)} ${d.days}일 치`).join(', ')}</p>}
   </div>
 );
+
+const METRICS = [['sales', '매출'], ['margin', '마진'], ['qty', '수량']] as const;
+const WEEK = 7;
+
+/** 공급처 × 날짜 교차표. 7일씩 보여 주고, 공급처를 누르면 제품별로 펼쳐진다 */
+export const DayCross: React.FC<{ days: DayDelta[] }> = ({ days }) => {
+  const [metric, setMetric] = useState<'qty' | 'sales' | 'margin'>('sales');
+  const [back, setBack] = useState(0);   // 최근에서 몇 쪽 앞인지
+  const [open, setOpen] = useState<string[]>([]);
+  const end = days.length - back * WEEK;
+  const shown = days.slice(Math.max(0, end - WEEK), end);
+  const rowsBy = (key: 'supplier' | 'sku', only?: string) => {
+    const map = new Map<string, { key: string; name: string; values: number[]; total: number }>();
+    shown.forEach((d, i) => totalsBy(only ? d.lines.filter(l => supplierGroup(l.supplier, l.appliance) === only) : d.lines, key).forEach(t => {
+      const r = map.get(t.key) ?? { key: t.key, name: t.name, values: shown.map(() => 0), total: 0 };
+      r.values[i] = t[metric]; r.total += t[metric];
+      map.set(t.key, r);
+    }));
+    return [...map.values()].sort((a, b) => b.total - a.total);
+  };
+  const rows = rowsBy('supplier');
+  const max = Math.max(1, ...rows.flatMap(r => r.values));
+  const sums = shown.map(d => sumOf(d.lines, metric));
+  const text = (v: number) => (metric === 'qty' ? won(v) : (v / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 1 }));
+  const cell = (v: number, i: number, shade = false) => (
+    <td key={i} title={metric === 'qty' ? `${won(v)}개` : `${won(v)}원`} className={`${num} ${v < 0 ? 'text-red-700' : v ? '' : 'text-slate-400'}`}
+      style={shade && v > 0 ? { backgroundColor: `rgba(37, 99, 235, ${(0.35 * v) / max})` } : undefined}>{text(v)}</td>);
+  const page = 'px-3 py-1.5 rounded-lg border border-slate-200 font-bold text-slate-600 disabled:text-slate-300';
+  return (
+    <div className={card}>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+        <span className="font-bold">공급처별 하루 판매</span>
+        <span className="text-slate-500">{metric === 'qty' ? '단위 개' : '단위 만원'}{metric === 'margin' ? ' · 백마진 빼기 전' : ''}</span>
+        {METRICS.map(([k, name]) => (
+          <button key={k} aria-pressed={metric === k} onClick={() => setMetric(k)}
+            className={`px-3 py-1.5 rounded-lg font-bold border ${metric === k ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>{name}</button>))}
+        <div className="flex-1" />
+        {days.length > WEEK && <>
+          <button className={page} disabled={end <= WEEK} onClick={() => setBack(back + 1)}>◀ 이전 날짜</button>
+          <button className={page} disabled={!back} onClick={() => setBack(back - 1)}>다음 날짜 ▶</button>
+        </>}
+      </div>
+      <table className="w-full text-sm">
+        <thead className="bg-slate-50 text-slate-500"><tr>
+          <th className={th}>공급처</th>
+          {shown.map(d => <th key={d.date} className={`${th} text-right`}>{md(d.date)}{d.days > 1 && <span className="block text-xs text-amber-700">{d.days}일 치</span>}</th>)}
+          <th className={`${th} text-right`}>합계</th>
+        </tr></thead>
+        <tbody>
+          {rows.map(r => {
+            const on = open.includes(r.key);
+            return (
+              <React.Fragment key={r.key}>
+                <tr>
+                  <td className={`${td} break-keep min-w-[130px]`}>
+                    <button className="font-bold text-blue-700 hover:underline text-left" aria-expanded={on} onClick={() => setOpen(o => (on ? o.filter(k => k !== r.key) : [...o, r.key]))}><span aria-hidden="true">{on ? '▼' : '▶'}</span> {r.name}</button>
+                  </td>
+                  {r.values.map((v, i) => cell(v, i, true))}
+                  <td className={`${num} font-bold`}>{text(r.total)}</td>
+                </tr>
+                {on && rowsBy('sku', r.key).map(p => (
+                  <tr key={p.key} className="text-xs bg-slate-50"><td className={`${td} pl-8 break-keep [overflow-wrap:anywhere]`}>{p.name}</td>{p.values.map((v, i) => cell(v, i))}<td className={`${num} font-bold`}>{text(p.total)}</td></tr>))}
+              </React.Fragment>);
+          })}
+          <tr className="font-bold bg-slate-50"><td className={td}>합계</td>{sums.map((v, i) => cell(v, i))}{cell(sums.reduce((a, b) => a + b, 0), -1)}</tr>
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 /** 상위 5개 (같은 SKU 는 합쳐서) */
 export const TopList: React.FC<{ title: string; items: { name: string; main: string; sub: string }[] }> = ({ title, items }) => (
